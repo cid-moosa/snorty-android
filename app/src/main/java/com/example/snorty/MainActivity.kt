@@ -1,204 +1,416 @@
 package com.example.snorty
 
+import android.Manifest
+import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.AnimatedContentTransitionScope
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CompassCalibration
-import androidx.compose.material.icons.filled.List
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
-import androidx.navigation.compose.currentBackStackEntryAsState
-import androidx.navigation.compose.rememberNavController
-import com.example.snorty.ui.animation.bounceClick
-import com.example.snorty.ui.theme.AccentColor
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import com.example.snorty.logic.SnortyLogic
+import com.example.snorty.model.NavTab
+import com.example.snorty.ui.animation.SnortyMotion
+import com.example.snorty.ui.components.SaveNetworkBottomSheet
+import com.example.snorty.ui.components.SnortyAgentBottomSheet
+import com.example.snorty.ui.screens.ScannerScreen
+import com.example.snorty.ui.screens.SettingsScreen
+import com.example.snorty.ui.screens.VaultScreen
+import com.example.snorty.ui.screens.WardriveScreen
+import com.example.snorty.ui.screens.WorkshopScreen
+import com.example.snorty.ui.theme.LiquidGlassBackdrop
+import com.example.snorty.ui.theme.LocalSnortyThemeState
+import com.example.snorty.ui.theme.SnortyBottomGlassDock
 import com.example.snorty.ui.theme.SnortyTheme
-import com.example.snorty.ui.theme.SnortyThemeMode
-import com.example.snorty.ui.theme.ThemeRepository
+import com.example.snorty.ui.theme.SnortyTopGlassBar
+import com.example.snorty.wifi.SnortyViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
 
+    private val viewModel: SnortyViewModel by viewModels()
+
     override fun onStart() {
         super.onStart()
+        viewModel.refreshEnvironmentState()
+
+        if (!viewModel.preferences.value.autoLocationLifecycle) return
+
         // Auto Turn On Wi-Fi and Location on App Launch
         try {
-            val wifiManager = applicationContext.getSystemService(android.content.Context.WIFI_SERVICE) as android.net.wifi.WifiManager
+            val wifiManager = applicationContext.getSystemService(WIFI_SERVICE) as WifiManager
+            @Suppress("DEPRECATION")
             wifiManager.isWifiEnabled = true
-        } catch (e: Exception) { e.printStackTrace() }
+        } catch (_: Exception) {
+        }
 
-        try {
-            // Attempt root shell location and wifi enable
-            Runtime.getRuntime().exec(arrayOf("su", "-c", "svc wifi enable"))
-            Runtime.getRuntime().exec(arrayOf("su", "-c", "settings put secure location_mode 3"))
-        } catch (e: Exception) { e.printStackTrace() }
+        runRootCommandAsync("svc wifi enable", "settings put secure location_mode 3")
     }
 
     override fun onStop() {
         super.onStop()
-        // Auto Turn Off Location on App Exit / Pause
-        try {
-            Runtime.getRuntime().exec(arrayOf("su", "-c", "settings put secure location_mode 0"))
-        } catch (e: Exception) { e.printStackTrace() }
+        if (isChangingConfigurations) return
+        if (!viewModel.preferences.value.autoLocationLifecycle) return
+        if (viewModel.uiState.value.isWardriving) return
 
-        val connectivityManager = applicationContext.getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
-        val activeNetwork = connectivityManager.activeNetwork
-        val capabilities = connectivityManager.getNetworkCapabilities(activeNetwork)
-        val isWifiConnected = capabilities?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
-        
+        val connectivityManager = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+        val capabilities = connectivityManager.getNetworkCapabilities(connectivityManager.activeNetwork)
+        val isWifiConnected = capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+
+        val commands = mutableListOf("settings put secure location_mode 0")
         if (!isWifiConnected) {
             try {
-                val wifiManager = applicationContext.getSystemService(android.content.Context.WIFI_SERVICE) as android.net.wifi.WifiManager
+                val wifiManager = applicationContext.getSystemService(WIFI_SERVICE) as WifiManager
+                @Suppress("DEPRECATION")
                 wifiManager.isWifiEnabled = false
-            } catch (e: Exception) { e.printStackTrace() }
-            try {
-                Runtime.getRuntime().exec(arrayOf("su", "-c", "svc wifi disable"))
-            } catch (e: Exception) { e.printStackTrace() }
+            } catch (_: Exception) {
+            }
+            commands.add("svc wifi disable")
+        }
+        runRootCommandAsync(*commands.toTypedArray())
+    }
+
+    private fun runRootCommandAsync(vararg commands: String) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            for (cmd in commands) {
+                try {
+                    val process = Runtime.getRuntime().exec(arrayOf("su", "-c", cmd))
+                    process.waitFor()
+                } catch (_: Exception) {
+                    // Non-rooted devices or denied su — ignore silently off the main thread.
+                }
+            }
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+
         setContent {
-            val context = LocalContext.current
-            val themeRepo = remember { ThemeRepository(context) }
-            
-            var themeMode by remember { mutableStateOf(themeRepo.themeMode) }
-            var accentColor by remember { mutableStateOf(themeRepo.accentColor) }
+            val preferences by viewModel.preferences.collectAsStateWithLifecycle()
+            val networks by viewModel.networks.collectAsStateWithLifecycle()
+            val rules by viewModel.rules.collectAsStateWithLifecycle()
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val scope = rememberCoroutineScope()
 
-            SnortyTheme(themeMode = themeMode, accentColor = accentColor, dynamicColor = false) {
-                val navController = rememberNavController()
-                val currentBackStackEntry by navController.currentBackStackEntryAsState()
-                val currentRoute = currentBackStackEntry?.destination?.route
-
-                val springSpec = remember {
-                    spring<Float>(
-                        dampingRatio = Spring.DampingRatioLowBouncy,
-                        stiffness = Spring.StiffnessLow
+            val permissionArray = remember {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    arrayOf(
+                        Manifest.permission.NEARBY_WIFI_DEVICES,
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION
+                    )
+                } else {
+                    arrayOf(
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION
                     )
                 }
+            }
 
-                Scaffold(
-                    bottomBar = {
-                        if (currentRoute == "scanner" || currentRoute == "wardrive") {
-                            NavigationBar {
-                                NavigationBarItem(
-                                    icon = { Icon(Icons.Default.List, contentDescription = "Scanner") },
-                                    label = { Text("Scanner") },
-                                    selected = currentRoute == "scanner",
-                                    onClick = {
-                                        navController.navigate("scanner") {
-                                            popUpTo(navController.graph.startDestinationId) { saveState = true }
-                                            launchSingleTop = true
-                                            restoreState = true
+            val permissionLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.RequestMultiplePermissions()
+            ) {
+                viewModel.onPermissionsResult()
+            }
+
+            val exportBundleLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+            ) { uri ->
+                if (uri == null) return@rememberLauncherForActivityResult
+                scope.launch {
+                    val content = viewModel.buildExportBundleJson()
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(content.toByteArray(Charsets.UTF_8))
+                    }
+                }
+            }
+
+            val importBundleLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenDocument()
+            ) { uri ->
+                if (uri == null) return@rememberLauncherForActivityResult
+                val raw = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                if (raw != null) {
+                    viewModel.importBundleText(raw)
+                }
+            }
+
+            val exportCsvLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.CreateDocument("text/csv")
+            ) { uri ->
+                if (uri == null) return@rememberLauncherForActivityResult
+                val csv = viewModel.buildWardriveCsv()
+                contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(csv.toByteArray(Charsets.UTF_8))
+                }
+            }
+
+            val googleSignInLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.StartActivityForResult()
+            ) { result ->
+                viewModel.handleGoogleSignInResult(result.data)
+            }
+
+            LaunchedEffect(Unit) {
+                if (!viewModel.locationTracker.hasWifiScanPermissions()) {
+                    permissionLauncher.launch(permissionArray)
+                }
+            }
+
+            fun launchBundleExport() {
+                val dateStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+                exportBundleLauncher.launch("snorty-vault-$dateStr.snorty")
+            }
+
+            fun launchCsvExport() {
+                val dateStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+                exportCsvLauncher.launch("snorty-wardrive-$dateStr.csv")
+            }
+
+            fun launchGoogleSignIn() {
+                viewModel.setAuthLoading(true)
+                try {
+                    googleSignInLauncher.launch(viewModel.accountSyncManager.buildSignInIntent())
+                } catch (_: Exception) {
+                    viewModel.setAuthLoading(false)
+                }
+            }
+
+            SnortyTheme(preferences = preferences) {
+                val themeState = LocalSnortyThemeState.current
+
+                LiquidGlassBackdrop {
+                    Scaffold(
+                        containerColor = Color.Transparent,
+                        topBar = {
+                            Column(modifier = Modifier.statusBarsPadding()) {
+                                SnortyTopGlassBar(
+                                    activeTab = uiState.activeTab,
+                                    isScanning = uiState.isScanning,
+                                    isWardriving = uiState.isWardriving,
+                                    onNavigateToScanner = { viewModel.selectTab(NavTab.SCANNER) },
+                                    onTriggerScan = {
+                                        if (!uiState.hasWifiPermissions) {
+                                            permissionLauncher.launch(permissionArray)
+                                        } else {
+                                            viewModel.triggerScan()
                                         }
                                     },
-                                    modifier = Modifier.bounceClick()
-                                )
-                                NavigationBarItem(
-                                    icon = { Icon(Icons.Default.CompassCalibration, contentDescription = "Wardrive") },
-                                    label = { Text("Wardrive") },
-                                    selected = currentRoute == "wardrive",
-                                    onClick = {
-                                        navController.navigate("wardrive") {
-                                            popUpTo(navController.graph.startDestinationId) { saveState = true }
-                                            launchSingleTop = true
-                                            restoreState = true
+                                    onToggleWardrive = {
+                                        if (!uiState.hasWifiPermissions) {
+                                            permissionLauncher.launch(permissionArray)
+                                        } else {
+                                            viewModel.toggleWardrive()
                                         }
                                     },
-                                    modifier = Modifier.bounceClick()
+                                    onExportBundle = ::launchBundleExport,
+                                    onOpenNewRule = { viewModel.setAddRuleModalOpen(true) },
+                                    onResetSettings = { viewModel.resetPreferences() }
                                 )
+
+                                if (uiState.statusBanner != null) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = themeState.glassStrongFillColor,
+                                        border = BorderStroke(1.dp, themeState.accent.border),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp)
+                                            .padding(bottom = 4.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = uiState.statusBanner!!,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = themeState.textPrimary,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            IconButton(
+                                                onClick = { viewModel.clearStatusBanner() },
+                                                modifier = Modifier.padding(start = 4.dp)
+                                            ) {
+                                                Icon(Icons.Rounded.Close, contentDescription = "Dismiss", tint = themeState.textSecondary)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        bottomBar = {
+                            Box(modifier = Modifier.navigationBarsPadding()) {
+                                SnortyBottomGlassDock(
+                                    activeTab = uiState.activeTab,
+                                    isWardriving = uiState.isWardriving,
+                                    onSelectTab = { viewModel.selectTab(it) }
+                                )
+                            }
+                        }
+                    ) { innerPadding ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(innerPadding)
+                        ) {
+                            AnimatedContent(
+                                targetState = uiState.activeTab,
+                                transitionSpec = {
+                                    val spec = SnortyMotion.standardSpring<Float>(preferences.reducedMotion)
+                                    fadeIn(animationSpec = spec) togetherWith fadeOut(animationSpec = spec)
+                                },
+                                label = "tabTransition"
+                            ) { tab ->
+                                when (tab) {
+                                    NavTab.SCANNER -> ScannerScreen(
+                                        networks = networks,
+                                        rules = rules,
+                                        isScanning = uiState.isScanning,
+                                        searchQuery = uiState.searchQuery,
+                                        bandFilter = uiState.bandFilter,
+                                        expandedBssid = uiState.expandedScannerBssid,
+                                        hasPermissions = uiState.hasWifiPermissions,
+                                        isLocationEnabled = uiState.isSystemLocationEnabled,
+                                        onRequestPermissions = { permissionLauncher.launch(permissionArray) },
+                                        onSearchChange = { viewModel.setSearchQuery(it) },
+                                        onBandFilterChange = { viewModel.setBandFilter(it) },
+                                        onToggleExpand = { viewModel.toggleExpandedScannerNetwork(it) },
+                                        onOpenAgent = { net, rule -> viewModel.openAgent(net, rule) },
+                                        onOpenSaveModal = { viewModel.openSaveModal(it) },
+                                        onLocateOnMap = { viewModel.locateOnMap(it) },
+                                        onTriggerScan = { viewModel.triggerScan() }
+                                    )
+                                    NavTab.WARDRIVE -> WardriveScreen(
+                                        networks = networks,
+                                        rules = rules,
+                                        isWardriving = uiState.isWardriving,
+                                        totalScans = uiState.totalScans,
+                                        logs = uiState.wardriveLogs,
+                                        focusedBssid = uiState.focusedMapBssid,
+                                        hasLocationPermission = uiState.hasWifiPermissions,
+                                        onSelectBssid = { viewModel.selectMapBssid(it) },
+                                        onToggleWardrive = {
+                                            if (!uiState.hasWifiPermissions) {
+                                                permissionLauncher.launch(permissionArray)
+                                            } else {
+                                                viewModel.toggleWardrive()
+                                            }
+                                        },
+                                        onClearLogs = { viewModel.clearWardriveLogs() },
+                                        onExportBundle = ::launchBundleExport,
+                                        onExportCsv = ::launchCsvExport,
+                                        onOpenSaveModal = { viewModel.openSaveModal(it) },
+                                        onConnectOrStage = { viewModel.connectOrStageNetwork(it) }
+                                    )
+                                    NavTab.VAULT -> VaultScreen(
+                                        networks = networks,
+                                        importOutcome = uiState.importOutcome,
+                                        authUser = uiState.authUser,
+                                        authLoading = uiState.authLoading,
+                                        onSignIn = ::launchGoogleSignIn,
+                                        onSignOut = { viewModel.signOutGoogle() },
+                                        onImportBundle = {
+                                            viewModel.clearImportNotice()
+                                            importBundleLauncher.launch(arrayOf("application/octet-stream", "application/json", "*/*"))
+                                        },
+                                        onExportBundle = ::launchBundleExport,
+                                        onConnectOrStage = { viewModel.connectOrStageNetwork(it) },
+                                        onEditCredentials = { viewModel.openSaveModal(it) },
+                                        onLocateOnMap = { viewModel.locateOnMap(it) },
+                                        onDeleteNetwork = { viewModel.deleteNetwork(it) }
+                                    )
+                                    NavTab.WORKSHOP -> WorkshopScreen(
+                                        rules = rules,
+                                        isAddModalOpen = uiState.isAddRuleModalOpen,
+                                        onOpenAddModal = { viewModel.setAddRuleModalOpen(true) },
+                                        onCloseAddModal = { viewModel.setAddRuleModalOpen(false) },
+                                        onAddRule = { viewModel.addRule(it) },
+                                        onDeleteRule = { viewModel.deleteRule(it) },
+                                        onResetDefaultRules = { viewModel.resetDefaultRules() }
+                                    )
+                                    NavTab.SETTINGS -> SettingsScreen(
+                                        ruleCount = rules.size,
+                                        authUser = uiState.authUser,
+                                        authLoading = uiState.authLoading,
+                                        onSignIn = ::launchGoogleSignIn,
+                                        onSignOut = { viewModel.signOutGoogle() },
+                                        onUpdatePreferences = { viewModel.updatePreferences(it) },
+                                        onNavigateToWorkshop = { viewModel.selectTab(NavTab.WORKSHOP) }
+                                    )
+                                }
                             }
                         }
                     }
-                ) { innerPadding ->
-                    NavHost(
-                        navController = navController,
-                        startDestination = "scanner",
-                        modifier = Modifier.padding(innerPadding)
-                    ) {
-                        composable("scanner") {
-                            WifiScannerScreen(
-                                onNavigateToSettings = { navController.navigate("settings") }
-                            )
-                        }
-                        composable("wardrive") {
-                            WardriveScreen(
-                                onNavigateBack = { navController.popBackStack() }
-                            )
-                        }
-                        composable(
-                            "settings",
-                            enterTransition = {
-                                slideIntoContainer(
-                                    towards = AnimatedContentTransitionScope.SlideDirection.Left,
-                                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
-                                ) + fadeIn(animationSpec = springSpec)
-                            },
-                            exitTransition = {
-                                slideOutOfContainer(
-                                    towards = AnimatedContentTransitionScope.SlideDirection.Left,
-                                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
-                                ) + fadeOut(animationSpec = springSpec)
-                            },
-                            popEnterTransition = {
-                                slideIntoContainer(
-                                    towards = AnimatedContentTransitionScope.SlideDirection.Right,
-                                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
-                                ) + fadeIn(animationSpec = springSpec)
-                            },
-                            popExitTransition = {
-                                slideOutOfContainer(
-                                    towards = AnimatedContentTransitionScope.SlideDirection.Right,
-                                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
-                                ) + fadeOut(animationSpec = springSpec)
-                            }
-                        ) {
-                            SettingsScreen(
-                                themeMode = themeMode,
-                                accentColor = accentColor,
-                                onThemeChange = { newMode ->
-                                    themeRepo.themeMode = newMode
-                                    themeMode = newMode
-                                },
-                                onAccentChange = { newAccent ->
-                                    themeRepo.accentColor = newAccent
-                                    accentColor = newAccent
-                                },
-                                onNavigateBack = { navController.popBackStack() },
-                                onNavigateToWorkshop = { navController.navigate("workshop") }
-                            )
-                        }
-                        composable(
-                            "workshop",
-                            enterTransition = {
-                                slideIntoContainer(
-                                    towards = AnimatedContentTransitionScope.SlideDirection.Left,
-                                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
-                                ) + fadeIn(animationSpec = springSpec)
-                            },
-                            popExitTransition = {
-                                slideOutOfContainer(
-                                    towards = AnimatedContentTransitionScope.SlideDirection.Right,
-                                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
-                                ) + fadeOut(animationSpec = springSpec)
-                            }
-                        ) {
-                            WorkshopScreen(
-                                onNavigateBack = { navController.popBackStack() }
-                            )
-                        }
+
+                    // Snorty Agent Instant Connect Modal Bottom Sheet
+                    uiState.agentTarget?.let { (net, rule) ->
+                        SnortyAgentBottomSheet(
+                            network = net,
+                            rule = rule,
+                            isLocationEnabled = uiState.isSystemLocationEnabled,
+                            onRefreshLocation = { viewModel.refreshEnvironmentState() },
+                            onConnect = { pass -> viewModel.connectWithSnortyAgent(net, pass) },
+                            onDismiss = { viewModel.closeAgent() }
+                        )
+                    }
+
+                    // Save Network Profile Modal Bottom Sheet
+                    uiState.saveModalTarget?.let { target ->
+                        val matchedRule = SnortyLogic.matchNetworkToRule(target, rules)
+                        SaveNetworkBottomSheet(
+                            network = target,
+                            matchedRule = matchedRule,
+                            onSave = { updated -> viewModel.saveNetworkProfile(updated) },
+                            onDismiss = { viewModel.closeSaveModal() }
+                        )
                     }
                 }
             }

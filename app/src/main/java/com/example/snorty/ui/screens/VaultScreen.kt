@@ -1,0 +1,620 @@
+package com.example.snorty.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Map
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Upload
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material.icons.rounded.WifiOff
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.snorty.data.ImportBundleOutcome
+import com.example.snorty.logic.SnortyLogic
+import com.example.snorty.model.AuthUserSummary
+import com.example.snorty.model.ConnectionStatus
+import com.example.snorty.model.VaultFilter
+import com.example.snorty.model.WifiNetwork
+import com.example.snorty.ui.animation.bounceClick
+import com.example.snorty.ui.components.ClipboardHelper
+import com.example.snorty.ui.components.DualMacCopyChips
+import com.example.snorty.ui.theme.LiquidGlassPanel
+import com.example.snorty.ui.theme.LocalSnortyThemeState
+import com.example.snorty.ui.theme.MonoTelemetryStyle
+import com.example.snorty.ui.theme.SemanticAmber
+import com.example.snorty.ui.theme.SemanticEmeraldDark
+import com.example.snorty.ui.theme.SemanticEmeraldLight
+import com.example.snorty.ui.theme.SemanticRose
+import com.example.snorty.ui.theme.SemanticViolet
+import com.example.snorty.ui.theme.liquidGlass
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun VaultScreen(
+    networks: List<WifiNetwork>,
+    importOutcome: ImportBundleOutcome?,
+    authUser: AuthUserSummary?,
+    authLoading: Boolean,
+    onSignIn: () -> Unit,
+    onSignOut: () -> Unit,
+    onImportBundle: () -> Unit,
+    onExportBundle: () -> Unit,
+    onConnectOrStage: (WifiNetwork) -> Unit,
+    onEditCredentials: (WifiNetwork) -> Unit,
+    onLocateOnMap: (String) -> Unit,
+    onDeleteNetwork: (WifiNetwork) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val state = LocalSnortyThemeState.current
+    val showBssid = state.preferences.showBssidInList
+
+    var activeFilter by remember { mutableStateOf(VaultFilter.ALL) }
+    var search by remember { mutableStateOf("") }
+    val revealedMap = remember { mutableStateMapOf<String, Boolean>() }
+
+    val stats = remember(networks) {
+        val saved = networks.count { it.isSavedProfile }
+        val staged = networks.count { it.connectionStatus == ConnectionStatus.STAGED_OFFLINE }
+        Triple(networks.size, saved, staged)
+    }
+
+    val filtered = remember(networks, activeFilter, search) {
+        val q = search.trim().lowercase()
+        networks.filter { net ->
+            val matchesTab = when (activeFilter) {
+                VaultFilter.ALL -> true
+                VaultFilter.SAVED -> net.isSavedProfile
+                VaultFilter.OUT_OF_RANGE -> !net.inRange
+                VaultFilter.STAGED -> net.connectionStatus == ConnectionStatus.STAGED_OFFLINE
+            }
+            if (!matchesTab) return@filter false
+            if (q.isEmpty()) return@filter true
+            net.ssid.lowercase().contains(q) ||
+                net.bssid.lowercase().contains(q) ||
+                net.vendor.lowercase().contains(q) ||
+                net.notes.lowercase().contains(q)
+        }.sortedWith(compareByDescending<WifiNetwork> { it.isSavedProfile }.thenByDescending { it.timestamp })
+    }
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 104.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Header + Stats
+        item {
+            Column(modifier = Modifier.padding(horizontal = 4.dp)) {
+                Text("Network Vault & Exchange", style = MaterialTheme.typography.headlineMedium, color = state.textPrimary)
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("${stats.first} stored APs", style = MonoTelemetryStyle.copy(fontSize = 12.sp), color = state.textPrimary)
+                    Text("·", color = state.textSecondary)
+                    Text("${stats.second} saved", style = MonoTelemetryStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold), color = state.accent.text)
+                    Text("·", color = state.textSecondary)
+                    Text("${stats.third} pre-staged", style = MonoTelemetryStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold), color = SemanticViolet)
+                }
+            }
+        }
+
+        // Custom .snorty Bundle Exchange Card
+        item {
+            LiquidGlassPanel {
+                Row(verticalAlignment = Alignment.Top) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(state.accent.soft)
+                            .border(1.dp, state.accent.border, RoundedCornerShape(12.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.Description, contentDescription = null, tint = state.accent.text, modifier = Modifier.size(20.dp))
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Custom .snorty Bundle Format", style = MaterialTheme.typography.titleSmall, color = state.textPrimary)
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            "Checksum-verified archive carrying AP telemetry, GPS pins, saved credentials, and Known Smell rules.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = state.textSecondary
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Surface(
+                        onClick = onImportBundle,
+                        shape = RoundedCornerShape(12.dp),
+                        color = state.glassSubtleFillColor,
+                        border = BorderStroke(1.dp, state.glassBorderColor),
+                        modifier = Modifier
+                            .weight(1f)
+                            .bounceClick()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(vertical = 9.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.Upload, contentDescription = null, tint = state.textPrimary, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Import .snorty", style = MaterialTheme.typography.labelLarge, fontSize = 12.sp, color = state.textPrimary)
+                        }
+                    }
+
+                    Button(
+                        onClick = onExportBundle,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = state.accent.solid, contentColor = state.accent.onSolid),
+                        contentPadding = PaddingValues(vertical = 9.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .bounceClick()
+                    ) {
+                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Export .snorty", style = MaterialTheme.typography.labelLarge, fontSize = 12.sp)
+                    }
+                }
+
+                if (importOutcome != null) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    val bannerColor = if (importOutcome.ok) SemanticEmeraldLight else SemanticRose
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = bannerColor.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, bannerColor.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = importOutcome.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (importOutcome.ok) state.accent.text else SemanticRose,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Account Sync Card
+        item {
+            LiquidGlassPanel {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(state.glassSubtleFillColor)
+                                .border(1.dp, state.glassBorderColor, RoundedCornerShape(12.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.Cloud, contentDescription = null, tint = state.textPrimary, modifier = Modifier.size(18.dp))
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text("Account Sync", style = MaterialTheme.typography.titleSmall, color = state.textPrimary)
+                            Text(
+                                text = authUser?.email ?: authUser?.displayName ?: "Sign in with Google to sync saved profiles",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = state.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.width(8.dp))
+                    if (authUser != null) {
+                        Surface(
+                            onClick = onSignOut,
+                            shape = RoundedCornerShape(10.dp),
+                            color = state.glassSubtleFillColor,
+                            border = BorderStroke(1.dp, state.glassBorderColor),
+                            modifier = Modifier.bounceClick()
+                        ) {
+                            Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, tint = state.textPrimary, modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Sign Out", style = MaterialTheme.typography.labelMedium, color = state.textPrimary)
+                            }
+                        }
+                    } else {
+                        Button(
+                            onClick = onSignIn,
+                            enabled = !authLoading,
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = state.accent.solid, contentColor = state.accent.onSolid),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.bounceClick()
+                        ) {
+                            Text(if (authLoading) "Signing in..." else "Sign In", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Filter tabs + search bar
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = search,
+                    onValueChange = { search = it },
+                    placeholder = { Text("Filter stored SSIDs, BSSIDs, or location notes...", style = MaterialTheme.typography.bodyMedium, color = state.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = state.textSecondary, modifier = Modifier.size(18.dp)) },
+                    trailingIcon = {
+                        if (search.isNotEmpty()) {
+                            IconButton(onClick = { search = "" }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Clear", tint = state.textSecondary, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(state.controlRadius),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = state.accent.solid,
+                        unfocusedBorderColor = state.glassBorderColor,
+                        focusedContainerColor = state.glassSubtleFillColor,
+                        unfocusedContainerColor = state.glassSubtleFillColor,
+                        focusedTextColor = state.textPrimary,
+                        unfocusedTextColor = state.textPrimary
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(state.controlRadius))
+                        .background(state.glassSubtleFillColor)
+                        .border(1.dp, state.glassBorderColor, RoundedCornerShape(state.controlRadius))
+                        .horizontalScroll(rememberScrollState())
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    VaultFilter.entries.forEach { tab ->
+                        val active = activeFilter == tab
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(state.controlRadius - 4.dp))
+                                .background(
+                                    if (active) {
+                                        if (state.isDark) Color.White.copy(alpha = 0.15f) else Color.White
+                                    } else Color.Transparent
+                                )
+                                .clickable { activeFilter = tab }
+                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                        ) {
+                            Text(
+                                text = tab.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontSize = 12.sp,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (active) state.textPrimary else state.textSecondary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Stored Networks Card List
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .liquidGlass()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Stored Profiles & Sightings (${filtered.size})", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = state.textPrimary)
+                }
+                HorizontalDivider(color = state.dividerColor)
+
+                if (filtered.isEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Icon(Icons.Rounded.Bookmark, contentDescription = null, tint = state.textSecondary, modifier = Modifier.size(28.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text("No networks match this filter", style = MaterialTheme.typography.titleSmall, color = state.textPrimary)
+                        Text("Save any AP from Scanner or Wardrive Map, or import a .snorty bundle.", style = MaterialTheme.typography.bodySmall, color = state.textSecondary)
+                    }
+                } else {
+                    filtered.forEachIndexed { idx, net ->
+                        val isRevealed = revealedMap[net.bssid] == true
+                        val isStaged = net.connectionStatus == ConnectionStatus.STAGED_OFFLINE
+                        val isConnected = net.connectionStatus == ConnectionStatus.CONNECTED
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = state.rowVerticalPadding)
+                        ) {
+                            Row(verticalAlignment = Alignment.Top) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(RoundedCornerShape(11.dp))
+                                        .background(
+                                            when {
+                                                !net.inRange -> SemanticViolet.copy(alpha = 0.14f)
+                                                net.isSavedProfile -> state.accent.soft
+                                                else -> state.glassSubtleFillColor
+                                            }
+                                        )
+                                        .border(
+                                            1.dp,
+                                            when {
+                                                !net.inRange -> SemanticViolet.copy(alpha = 0.35f)
+                                                net.isSavedProfile -> state.accent.border
+                                                else -> state.glassBorderColor
+                                            },
+                                            RoundedCornerShape(11.dp)
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (net.inRange) Icons.Rounded.Wifi else Icons.Rounded.WifiOff,
+                                        contentDescription = null,
+                                        tint = if (!net.inRange) SemanticViolet else if (net.isSavedProfile) state.accent.text else state.textSecondary,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.width(12.dp))
+
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = net.ssid.ifBlank { "<Hidden SSID>" },
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = state.textPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (isConnected) {
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = if (state.isDark) SemanticEmeraldDark else SemanticEmeraldLight, modifier = Modifier.size(14.dp))
+                                            Spacer(modifier = Modifier.width(3.dp))
+                                            Text("Connected", style = MaterialTheme.typography.labelSmall, color = if (state.isDark) SemanticEmeraldDark else SemanticEmeraldLight)
+                                        } else if (isStaged) {
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("· Pre-staged", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = SemanticViolet)
+                                        } else if (!net.inRange) {
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("· Out of Range", style = MaterialTheme.typography.labelSmall, color = SemanticAmber)
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    val sub = buildString {
+                                        if (showBssid) {
+                                            append(net.bssid)
+                                            append(" · ")
+                                        }
+                                        append(SnortyLogic.getFrequencyBand(net.frequency))
+                                        append(" · ")
+                                        append(SnortyLogic.parseSecurityProtocol(net.capabilities))
+                                    }
+                                    Text(sub, style = MaterialTheme.typography.bodySmall, fontSize = 11.sp, color = state.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+
+                                    if (!net.savedPassphrase.isNullOrBlank()) {
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text("Key:", style = MaterialTheme.typography.labelSmall, color = state.textSecondary)
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = if (isRevealed) net.savedPassphrase else "••••••••••••",
+                                                style = MonoTelemetryStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
+                                                color = state.textPrimary,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(state.glassSubtleFillColor)
+                                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                                            )
+                                            IconButton(
+                                                onClick = { revealedMap[net.bssid] = !isRevealed },
+                                                modifier = Modifier.size(28.dp)
+                                            ) {
+                                                Icon(
+                                                    if (isRevealed) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                                    contentDescription = "Reveal passphrase",
+                                                    tint = state.textSecondary,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { ClipboardHelper.copyText(context, "Passphrase", net.savedPassphrase) },
+                                                modifier = Modifier.size(28.dp)
+                                            ) {
+                                                Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy", tint = state.textSecondary, modifier = Modifier.size(14.dp))
+                                            }
+                                        }
+                                    }
+
+                                    if (net.notes.isNotBlank()) {
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(net.notes, style = MaterialTheme.typography.bodySmall, fontSize = 11.sp, color = state.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(8.dp))
+                            DualMacCopyChips(bssid = net.bssid)
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            // Action Row (FlowRow prevents horizontal overflow on 360dp phone screens)
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                val actionLabel = when {
+                                    isConnected -> "Connected"
+                                    net.inRange -> "Connect"
+                                    isStaged -> "Staged Offline"
+                                    else -> "Pre-Stage"
+                                }
+                                val ctaColor = when {
+                                    isConnected -> SemanticEmeraldLight
+                                    !net.inRange -> if (isStaged) SemanticViolet.copy(alpha = 0.22f) else SemanticViolet
+                                    else -> state.accent.solid
+                                }
+                                val ctaTextColor = when {
+                                    isConnected -> Color.White
+                                    !net.inRange -> if (isStaged) SemanticViolet else Color.White
+                                    else -> state.accent.onSolid
+                                }
+
+                                Button(
+                                    onClick = { onConnectOrStage(net) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = ctaColor, contentColor = ctaTextColor),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .height(34.dp)
+                                        .bounceClick()
+                                ) {
+                                    Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(actionLabel, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                                }
+
+                                Surface(
+                                    onClick = { onEditCredentials(net) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = state.glassSubtleFillColor,
+                                    border = BorderStroke(1.dp, state.glassBorderColor),
+                                    modifier = Modifier
+                                        .height(34.dp)
+                                        .bounceClick()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(Icons.Rounded.Key, contentDescription = null, tint = state.textPrimary, modifier = Modifier.size(14.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = if (net.isSavedProfile) "Credentials" else "Save",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = state.textPrimary,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+
+                                Surface(
+                                    onClick = { onLocateOnMap(net.bssid) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = state.glassSubtleFillColor,
+                                    border = BorderStroke(1.dp, state.glassBorderColor),
+                                    modifier = Modifier
+                                        .height(34.dp)
+                                        .bounceClick()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(Icons.Rounded.Map, contentDescription = null, tint = state.textPrimary, modifier = Modifier.size(14.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Map", style = MaterialTheme.typography.labelMedium, color = state.textPrimary, maxLines = 1)
+                                    }
+                                }
+
+                                IconButton(
+                                    onClick = { onDeleteNetwork(net) },
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = SemanticRose, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                        if (idx < filtered.lastIndex) {
+                            HorizontalDivider(color = state.dividerColor)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

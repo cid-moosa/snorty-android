@@ -1,16 +1,24 @@
 package com.example.snorty.ui.animation
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.*
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.Offset
@@ -20,24 +28,32 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
-import kotlinx.coroutines.delay
+import com.example.snorty.ui.theme.LocalSnortyThemeState
+
+object SnortyMotion {
+    const val DAMPING_RATIO = 0.78f
+    const val STIFFNESS = 420f
+
+    fun <T> standardSpring(reducedMotion: Boolean): FiniteAnimationSpec<T> {
+        return if (reducedMotion) snap()
+        else spring(dampingRatio = DAMPING_RATIO, stiffness = STIFFNESS)
+    }
+}
 
 enum class ButtonState { Pressed, Idle }
 
 /**
- * Spring-based bounce modifier for micro-interactions with haptic feedback.
+ * Spring-based subtle tactile press feedback honoring reducedMotion.
  */
 fun Modifier.bounceClick(
-    scaleDown: Float = 0.94f,
+    scaleDown: Float = 0.96f,
     onClick: (() -> Unit)? = null
 ): Modifier = composed {
+    val reducedMotion = LocalSnortyThemeState.current.preferences.reducedMotion
     var buttonState by remember { mutableStateOf(ButtonState.Idle) }
     val scale by animateFloatAsState(
-        targetValue = if (buttonState == ButtonState.Pressed) scaleDown else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessLow
-        ),
+        targetValue = if (!reducedMotion && buttonState == ButtonState.Pressed) scaleDown else 1f,
+        animationSpec = SnortyMotion.standardSpring(reducedMotion),
         label = "bounceScale"
     )
     val haptic = LocalHapticFeedback.current
@@ -47,14 +63,16 @@ fun Modifier.bounceClick(
             scaleX = scale
             scaleY = scale
         }
-        .pointerInput(buttonState) {
+        .pointerInput(buttonState, reducedMotion) {
             awaitPointerEventScope {
                 buttonState = if (buttonState == ButtonState.Pressed) {
                     waitForUpOrCancellation()
                     ButtonState.Idle
                 } else {
                     awaitFirstDown(false)
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    if (!reducedMotion) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
                     ButtonState.Pressed
                 }
             }
@@ -65,77 +83,51 @@ fun Modifier.bounceClick(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null
                 ) { onClick() }
-            } else Modifier
+            } else {
+                Modifier
+            }
         )
 }
 
 /**
- * Shimmer gradient brush for skeleton loading states.
+ * Liquid Glass Shimmer gradient brush matching Web `.snorty-shimmer`.
  */
 @Composable
-fun shimmerBrush(showShimmer: Boolean = true, targetValue: Float = 1000f): Brush {
-    return if (showShimmer) {
-        val shimmerColors = listOf(
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f),
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-        )
-
-        val transition = rememberInfiniteTransition(label = "shimmer")
-        val translateAnimation = transition.animateFloat(
-            initialValue = 0f,
-            targetValue = targetValue,
-            animationSpec = infiniteRepeatable(
-                animation = tween(
-                    durationMillis = 1200,
-                    easing = FastOutSlowInEasing
-                ),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "shimmerTranslation"
-        )
-
-        Brush.linearGradient(
-            colors = shimmerColors,
-            start = Offset.Zero,
-            end = Offset(x = translateAnimation.value, y = translateAnimation.value)
+fun shimmerBrush(): Brush {
+    val state = LocalSnortyThemeState.current
+    val baseColor = if (state.isDark) Color.White else Color(0xFF94A3B8)
+    val shimmerColors = if (state.isDark) {
+        listOf(
+            baseColor.copy(alpha = 0.04f),
+            baseColor.copy(alpha = 0.12f),
+            baseColor.copy(alpha = 0.04f)
         )
     } else {
-        Brush.linearGradient(
-            colors = listOf(Color.Transparent, Color.Transparent),
-            start = Offset.Zero,
-            end = Offset.Zero
+        listOf(
+            baseColor.copy(alpha = 0.08f),
+            baseColor.copy(alpha = 0.22f),
+            baseColor.copy(alpha = 0.08f)
         )
     }
-}
 
-/**
- * Staggered entrance wrapper for List / Grid items.
- */
-@Composable
-fun StaggeredItemEntrance(
-    index: Int,
-    content: @Composable () -> Unit
-) {
-    var visible by remember { mutableStateOf(false) }
-    LaunchedEffect(index) {
-        delay(index * 50L)
-        visible = true
+    if (state.preferences.reducedMotion) {
+        return Brush.linearGradient(colors = shimmerColors)
     }
 
-    AnimatedVisibility(
-        visible = visible,
-        enter = fadeIn(
-            animationSpec = spring(stiffness = Spring.StiffnessLow)
-        ) + slideInVertically(
-            initialOffsetY = { 60 },
-            animationSpec = spring(
-                dampingRatio = Spring.DampingRatioLowBouncy,
-                stiffness = Spring.StiffnessLow
-            )
+    val transition = rememberInfiniteTransition(label = "snortyShimmer")
+    val translate by transition.animateFloat(
+        initialValue = -200f,
+        targetValue = 900f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1300, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
         ),
-        exit = fadeOut()
-    ) {
-        content()
-    }
+        label = "shimmerX"
+    )
+
+    return Brush.linearGradient(
+        colors = shimmerColors,
+        start = Offset(x = translate, y = 0f),
+        end = Offset(x = translate + 320f, y = 120f)
+    )
 }
