@@ -50,8 +50,8 @@ enum class UiDensity(val label: String) {
 enum class MapTypeOption(val label: String) {
     ROADMAP("Street"),
     HYBRID("Dark"),
-    SATELLITE("Topo"),
-    TERRAIN("Humanitarian")
+    SATELLITE("Satellite"),
+    TERRAIN("Topo")
 }
 
 @Serializable
@@ -144,7 +144,7 @@ data class SnortyPreferences(
     val showSpectrum: Boolean = true,
     val showMapTelemetry: Boolean = true,
     val showBssidInList: Boolean = false,
-    val defaultMapType: MapTypeOption = MapTypeOption.ROADMAP,
+    val defaultMapType: MapTypeOption = MapTypeOption.SATELLITE,
     val autoLocationLifecycle: Boolean = true,
     val locationEnabled: Boolean = true,
     val wardriveIntervalMs: Long = 3000L,

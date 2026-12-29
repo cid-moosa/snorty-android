@@ -8,6 +8,8 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.drawable.BitmapDrawable
 import android.view.MotionEvent
+import android.view.ViewOutlineProvider
+import android.widget.FrameLayout
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -70,9 +72,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
@@ -107,6 +112,7 @@ import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.tileprovider.tilesource.XYTileSource
 import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
+import org.osmdroid.util.MapTileIndex
 import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
@@ -128,18 +134,24 @@ private val CartoDarkTileSource: OnlineTileSourceBase = XYTileSource(
     "© OpenStreetMap contributors © CARTO"
 )
 
-private val OsmHotTileSource: OnlineTileSourceBase = XYTileSource(
-    "OpenStreetMapHOT",
+private val EsriSatelliteTileSource: OnlineTileSourceBase = object : OnlineTileSourceBase(
+    "EsriWorldImagery",
     0,
     19,
     256,
-    ".png",
+    "",
     arrayOf(
-        "https://a.tile.openstreetmap.fr/hot/",
-        "https://b.tile.openstreetmap.fr/hot/"
+        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/"
     ),
-    "© OpenStreetMap contributors, HOT"
-)
+    "© Esri, Maxar, Earthstar Geographics"
+) {
+    override fun getTileURLString(pMapTileIndex: Long): String {
+        val z = MapTileIndex.getZoom(pMapTileIndex)
+        val y = MapTileIndex.getY(pMapTileIndex)
+        val x = MapTileIndex.getX(pMapTileIndex)
+        return "$baseUrl$z/$y/$x"
+    }
+}
 
 private fun buildDarkInvertFilter(): ColorMatrixColorFilter {
     val invert = ColorMatrix(
@@ -253,7 +265,7 @@ fun WardriveScreen(
                 Text("Wardrive Map & Audit Log", style = MaterialTheme.typography.headlineMedium, color = state.textPrimary)
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    "Live OpenStreetMap view (no API key needed) with deduplicated GPS logging.",
+                    "Live satellite & street maps (no API key needed) with deduplicated GPS logging.",
                     style = MaterialTheme.typography.bodySmall,
                     color = state.textSecondary
                 )
@@ -680,7 +692,7 @@ private fun WardriveOsmMapPanel(
     // Configure osmdroid once using app-local cache (no storage permission or API key needed)
     remember(context) {
         val cfg = Configuration.getInstance()
-        cfg.userAgentValue = "${context.packageName}/3.1 (OpenStreetMap)"
+        cfg.userAgentValue = "${context.packageName}/3.2 (Snorty)"
         val base = File(context.cacheDir, "osmdroid").apply { mkdirs() }
         cfg.osmdroidBasePath = base
         cfg.osmdroidTileCache = File(base, "tiles").apply { mkdirs() }
@@ -704,9 +716,13 @@ private fun WardriveOsmMapPanel(
         MapView(context).apply {
             setMultiTouchControls(true)
             zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
-            controller.setZoom(15.0)
+            controller.setZoom(16.0)
             controller.setCenter(defaultPoint)
             isTilesScaledToDpi = true
+            clipChildren = true
+            clipToPadding = true
+            clipToOutline = true
+            outlineProvider = ViewOutlineProvider.BOUNDS
             // Prevent LazyColumn from stealing pan/zoom gestures inside the map
             setOnTouchListener { v, event ->
                 when (event.actionMasked) {
@@ -756,8 +772,8 @@ private fun WardriveOsmMapPanel(
         val source = when (mapTypeOption) {
             MapTypeOption.ROADMAP -> TileSourceFactory.MAPNIK
             MapTypeOption.HYBRID -> CartoDarkTileSource
-            MapTypeOption.SATELLITE -> TileSourceFactory.OpenTopo
-            MapTypeOption.TERRAIN -> OsmHotTileSource
+            MapTypeOption.SATELLITE -> EsriSatelliteTileSource
+            MapTypeOption.TERRAIN -> TileSourceFactory.OpenTopo
         }
         mapView.setTileSource(source)
         mapView.overlayManager.tilesOverlay.setColorFilter(
@@ -832,96 +848,138 @@ private fun WardriveOsmMapPanel(
         mapView.invalidate()
     }
 
+    val attributionText = when (mapTypeOption) {
+        MapTypeOption.ROADMAP -> "© OpenStreetMap"
+        MapTypeOption.HYBRID -> "© OpenStreetMap © CARTO"
+        MapTypeOption.SATELLITE -> "© Esri, Maxar, Earthstar"
+        MapTypeOption.TERRAIN -> "© OpenStreetMap © OpenTopoMap"
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .liquidGlass()
     ) {
-        // Map Header Toolbar
-        Row(
+        // Map Header Toolbar & Terrain Selector (kept above map z-layer)
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .zIndex(2f)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = state.accent.text, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("OpenStreetMap", style = MaterialTheme.typography.titleSmall, color = state.textPrimary)
-                Spacer(modifier = Modifier.width(5.dp))
-                Text("· ${networks.size} pins", style = MonoTelemetryStyle.copy(fontSize = 11.sp), color = state.textSecondary)
-            }
-
-            Surface(
-                onClick = onTriggerFitAll,
-                shape = RoundedCornerShape(10.dp),
-                color = state.glassSubtleFillColor,
-                border = BorderStroke(1.dp, state.glassBorderColor),
-                modifier = Modifier.bounceClick()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.MyLocation, contentDescription = null, tint = state.textPrimary, modifier = Modifier.size(13.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Fit All", style = MaterialTheme.typography.labelMedium, color = state.textPrimary)
-                }
-            }
-        }
-
-        // Free OSM map style segmented selector
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp)
-                .padding(bottom = 10.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(state.glassSubtleFillColor)
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
-            listOf(
-                MapTypeOption.ROADMAP to "Street",
-                MapTypeOption.HYBRID to "Dark",
-                MapTypeOption.SATELLITE to "Topo",
-                MapTypeOption.TERRAIN to "HOT"
-            ).forEach { (type, label) ->
-                val active = mapTypeOption == type
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(
-                            if (active) {
-                                if (state.isDark) Color.White.copy(alpha = 0.15f) else Color.White
-                            } else Color.Transparent
-                        )
-                        .clickable { onSelectMapType(type) }
-                        .padding(vertical = 5.dp),
-                    contentAlignment = Alignment.Center
-                ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = state.accent.text, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontSize = 11.sp,
-                        color = if (active) state.textPrimary else state.textSecondary,
-                        maxLines = 1
+                        text = if (mapTypeOption == MapTypeOption.SATELLITE) "Satellite Map" else "Wardrive Map",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = state.textPrimary
                     )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text("· ${networks.size} pins", style = MonoTelemetryStyle.copy(fontSize = 11.sp), color = state.textSecondary)
+                }
+
+                Surface(
+                    onClick = onTriggerFitAll,
+                    shape = RoundedCornerShape(10.dp),
+                    color = state.glassSubtleFillColor,
+                    border = BorderStroke(1.dp, state.glassBorderColor),
+                    modifier = Modifier.bounceClick()
+                ) {
+                    Row(modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.MyLocation, contentDescription = null, tint = state.textPrimary, modifier = Modifier.size(13.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Fit All", style = MaterialTheme.typography.labelMedium, color = state.textPrimary)
+                    }
                 }
             }
+
+            // Free map terrain selector (Street / Dark / Satellite / Topo)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp)
+                    .padding(bottom = 10.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(state.glassSubtleFillColor)
+                    .border(BorderStroke(1.dp, state.glassBorderColor), RoundedCornerShape(10.dp))
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                listOf(
+                    MapTypeOption.ROADMAP to "Street",
+                    MapTypeOption.HYBRID to "Dark",
+                    MapTypeOption.SATELLITE to "Satellite",
+                    MapTypeOption.TERRAIN to "Topo"
+                ).forEach { (type, label) ->
+                    val active = mapTypeOption == type
+                    Surface(
+                        onClick = { onSelectMapType(type) },
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (active) state.accent.soft else Color.Transparent,
+                        border = if (active) BorderStroke(1.dp, state.accent.border) else null,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(vertical = 7.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
+                                ),
+                                fontSize = 11.sp,
+                                color = if (active) state.accent.text else state.textSecondary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = state.dividerColor)
         }
 
-        // 320.dp Live OpenStreetMap Canvas
+        // 320.dp Live Map Canvas (doubly clipped at Compose + Android ViewGroup bounds)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(320.dp)
+                .zIndex(0f)
+                .graphicsLayer { clip = true }
+                .clipToBounds()
         ) {
             AndroidView(
-                factory = { mapView },
-                modifier = Modifier.fillMaxSize()
+                factory = { ctx ->
+                    FrameLayout(ctx).apply {
+                        clipChildren = true
+                        clipToPadding = true
+                        clipToOutline = true
+                        outlineProvider = ViewOutlineProvider.BOUNDS
+                        (mapView.parent as? android.view.ViewGroup)?.removeView(mapView)
+                        addView(
+                            mapView,
+                            FrameLayout.LayoutParams(
+                                FrameLayout.LayoutParams.MATCH_PARENT,
+                                FrameLayout.LayoutParams.MATCH_PARENT
+                            )
+                        )
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clipToBounds()
             )
 
-            // Subtle attribution badge (required by OpenStreetMap license)
+            // Subtle attribution badge (required by tile providers)
             Surface(
                 shape = RoundedCornerShape(8.dp),
                 color = state.glassStrongFillColor,
@@ -931,7 +989,7 @@ private fun WardriveOsmMapPanel(
                     .padding(8.dp)
             ) {
                 Text(
-                    text = "© OpenStreetMap",
+                    text = attributionText,
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                     color = state.textSecondary,
                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
@@ -998,24 +1056,30 @@ private fun HeaderChipButton(
     onClick: () -> Unit
 ) {
     val state = LocalSnortyThemeState.current
+    val bgColor = if (enabled) {
+        state.glassSubtleFillColor
+    } else {
+        state.glassSubtleFillColor.copy(alpha = state.glassSubtleFillColor.alpha * 0.45f)
+    }
+    val fgColor = if (enabled) state.textPrimary else state.textSecondary.copy(alpha = 0.55f)
     Surface(
         onClick = onClick,
         enabled = enabled,
         shape = RoundedCornerShape(10.dp),
-        color = state.glassSubtleFillColor.copy(alpha = if (enabled) 1f else 0.45f),
-        border = BorderStroke(1.dp, state.glassBorderColor),
+        color = bgColor,
+        border = BorderStroke(1.dp, state.glassBorderColor.copy(alpha = if (enabled) state.glassBorderColor.alpha else state.glassBorderColor.alpha * 0.5f)),
         modifier = if (enabled) Modifier.bounceClick() else Modifier
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(icon, contentDescription = null, tint = if (enabled) state.textPrimary else state.textSecondary, modifier = Modifier.size(14.dp))
+            Icon(icon, contentDescription = null, tint = fgColor, modifier = Modifier.size(14.dp))
             Spacer(modifier = Modifier.width(5.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
-                color = if (enabled) state.textPrimary else state.textSecondary,
+                color = fgColor,
                 maxLines = 1,
                 softWrap = false
             )
