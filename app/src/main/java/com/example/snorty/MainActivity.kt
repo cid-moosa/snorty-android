@@ -14,6 +14,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -38,8 +39,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -51,6 +55,7 @@ import com.example.snorty.model.NavTab
 import com.example.snorty.ui.animation.SnortyMotion
 import com.example.snorty.ui.components.SaveNetworkBottomSheet
 import com.example.snorty.ui.components.SnortyAgentBottomSheet
+import com.example.snorty.ui.components.SnortyLoadingScreen
 import com.example.snorty.ui.screens.ScannerScreen
 import com.example.snorty.ui.screens.SettingsScreen
 import com.example.snorty.ui.screens.VaultScreen
@@ -63,6 +68,7 @@ import com.example.snorty.ui.theme.SnortyTheme
 import com.example.snorty.ui.theme.SnortyTopGlassBar
 import com.example.snorty.wifi.SnortyViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -162,9 +168,14 @@ class MainActivity : ComponentActivity() {
             ) { uri ->
                 if (uri == null) return@rememberLauncherForActivityResult
                 scope.launch {
-                    val content = viewModel.buildExportBundleJson()
-                    contentResolver.openOutputStream(uri)?.use { out ->
-                        out.write(content.toByteArray(Charsets.UTF_8))
+                    try {
+                        val content = viewModel.buildExportBundleJson()
+                        contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(content.toByteArray(Charsets.UTF_8))
+                        }
+                        viewModel.postStatus("Exported .snorty backup.")
+                    } catch (e: Exception) {
+                        viewModel.postStatus("Export failed: ${e.message ?: "unable to write file"}")
                     }
                 }
             }
@@ -173,9 +184,15 @@ class MainActivity : ComponentActivity() {
                 contract = ActivityResultContracts.OpenDocument()
             ) { uri ->
                 if (uri == null) return@rememberLauncherForActivityResult
-                val raw = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                if (raw != null) {
-                    viewModel.importBundleText(raw)
+                try {
+                    val raw = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    if (raw != null) {
+                        viewModel.importBundleText(raw)
+                    } else {
+                        viewModel.postStatus("Selected file could not be read.")
+                    }
+                } catch (e: Exception) {
+                    viewModel.postStatus("Import failed: ${e.message ?: "unable to read file"}")
                 }
             }
 
@@ -183,9 +200,14 @@ class MainActivity : ComponentActivity() {
                 contract = ActivityResultContracts.CreateDocument("text/csv")
             ) { uri ->
                 if (uri == null) return@rememberLauncherForActivityResult
-                val csv = viewModel.buildWardriveCsv()
-                contentResolver.openOutputStream(uri)?.use { out ->
-                    out.write(csv.toByteArray(Charsets.UTF_8))
+                try {
+                    val csv = viewModel.buildWardriveCsv()
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(csv.toByteArray(Charsets.UTF_8))
+                    }
+                    viewModel.postStatus("Exported Wardrive CSV.")
+                } catch (e: Exception) {
+                    viewModel.postStatus("CSV export failed: ${e.message ?: "unable to write file"}")
                 }
             }
 
@@ -195,8 +217,41 @@ class MainActivity : ComponentActivity() {
                 viewModel.handleGoogleSignInResult(result.data)
             }
 
-            LaunchedEffect(Unit) {
-                if (!viewModel.locationTracker.hasWifiScanPermissions()) {
+            var showSplash by remember { mutableStateOf(true) }
+            var splashProgress by remember { mutableFloatStateOf(0.18f) }
+            var splashStatus by remember { mutableStateOf("Initializing encrypted vault...") }
+
+            LaunchedEffect(uiState.isBootReady) {
+                if (!showSplash) return@LaunchedEffect
+                if (preferences.reducedMotion) {
+                    if (uiState.isBootReady) {
+                        splashProgress = 1f
+                        splashStatus = "Ready"
+                        delay(180)
+                        showSplash = false
+                    }
+                    return@LaunchedEffect
+                }
+                splashProgress = 0.35f
+                splashStatus = "Loading rules & preferences..."
+                delay(380)
+                splashProgress = 0.68f
+                splashStatus = "Preparing OpenStreetMap tiles..."
+                delay(420)
+                splashProgress = 0.90f
+                splashStatus = "Checking Wi-Fi & location state..."
+                while (!uiState.isBootReady) {
+                    delay(80)
+                }
+                delay(280)
+                splashProgress = 1f
+                splashStatus = "Ready"
+                delay(240)
+                showSplash = false
+            }
+
+            LaunchedEffect(showSplash) {
+                if (!showSplash && !viewModel.locationTracker.hasWifiScanPermissions()) {
                     permissionLauncher.launch(permissionArray)
                 }
             }
@@ -212,17 +267,36 @@ class MainActivity : ComponentActivity() {
             }
 
             fun launchGoogleSignIn() {
+                if (!viewModel.accountSyncManager.isPlayServicesAvailable()) {
+                    viewModel.postStatus("Google Play Services unavailable. Use a local Operator Alias and .snorty backups.")
+                    return
+                }
                 viewModel.setAuthLoading(true)
                 try {
                     googleSignInLauncher.launch(viewModel.accountSyncManager.buildSignInIntent())
-                } catch (_: Exception) {
+                } catch (e: Exception) {
                     viewModel.setAuthLoading(false)
+                    viewModel.postStatus("Google Sign-In could not launch: ${e.message ?: "unavailable"}")
                 }
             }
 
             SnortyTheme(preferences = preferences) {
                 val themeState = LocalSnortyThemeState.current
 
+                AnimatedContent(
+                    targetState = showSplash,
+                    transitionSpec = {
+                        fadeIn(tween(if (preferences.reducedMotion) 0 else 320)) togetherWith
+                            fadeOut(tween(if (preferences.reducedMotion) 0 else 360))
+                    },
+                    label = "appBootSplash"
+                ) { isSplashing ->
+                    if (isSplashing) {
+                        SnortyLoadingScreen(
+                            progress = splashProgress,
+                            statusText = splashStatus
+                        )
+                    } else {
                 LiquidGlassBackdrop {
                     Scaffold(
                         containerColor = Color.Transparent,
@@ -355,6 +429,8 @@ class MainActivity : ComponentActivity() {
                                         importOutcome = uiState.importOutcome,
                                         authUser = uiState.authUser,
                                         authLoading = uiState.authLoading,
+                                        operatorAlias = preferences.operatorAlias,
+                                        onSetOperatorAlias = { viewModel.setOperatorAlias(it) },
                                         onSignIn = ::launchGoogleSignIn,
                                         onSignOut = { viewModel.signOutGoogle() },
                                         onImportBundle = {
@@ -411,6 +487,8 @@ class MainActivity : ComponentActivity() {
                             onSave = { updated -> viewModel.saveNetworkProfile(updated) },
                             onDismiss = { viewModel.closeSaveModal() }
                         )
+                    }
+                }
                     }
                 }
             }

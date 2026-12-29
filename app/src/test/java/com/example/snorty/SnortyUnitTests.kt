@@ -270,13 +270,28 @@ class SnortyUnitTests {
         )
 
         val next = SnortyLogic.appendWardriveLogs(existing, incoming, 200)
+        // Must NOT stack duplicate BSSIDs: 198 existing + 2 unique incoming = 200 unique APs
         assertEquals(200, next.size)
         assertEquals("log-201", next[0].id)
+        assertEquals(2, next[0].seenCount)
         assertEquals(2, SnortyLogic.countUniqueBssids(incoming))
 
-        val csv = SnortyLogic.exportWardriveLogsCsv(listOf(incoming[0]))
-        assertTrue(csv.contains("Timestamp,SSID,BSSID"))
+        // Re-scanning an already logged AP updates in place and keeps strongest peak signal
+        val repeatSweep = listOf(
+            makeLog(999, "11:22:33:44:55:66").copy(level = -48, timestamp = "10:05:00")
+        )
+        val afterRepeat = SnortyLogic.appendWardriveLogs(next, repeatSweep, 200)
+        assertEquals(200, afterRepeat.size)
+        val updated = afterRepeat.first { it.bssid == "11:22:33:44:55:66" }
+        assertEquals(3, updated.seenCount)
+        assertEquals(-48, updated.level)
+        assertEquals(-48, updated.peakLevel)
+        assertEquals("10:05:00", updated.timestamp)
+
+        val csv = SnortyLogic.exportWardriveLogsCsv(listOf(updated))
+        assertTrue(csv.contains("Timestamp,SSID,BSSID,Signal_dBm,Peak_dBm,Seen_Count"))
         assertTrue(csv.contains("11:22:33:44:55:66"))
+        assertTrue(csv.contains(",-48,-48,3,"))
         assertFalse(SnortyLogic.validateRuleInput("OFFICE", MatchType.STARTS_WITH, PasswordAction.STATIC, "Pass123") != null)
         assertNotNull(SnortyLogic.validateRuleInput(" ", MatchType.EXACT, PasswordAction.MAC_SSID_HYBRID, ""))
     }

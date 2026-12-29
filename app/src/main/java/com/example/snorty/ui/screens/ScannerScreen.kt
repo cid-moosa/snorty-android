@@ -21,7 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -268,7 +268,7 @@ fun ScannerScreen(
                         val active = bandFilter == tab
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(state.controlRadius - 4.dp))
+                                .clip(RoundedCornerShape((state.controlRadius - 4.dp).coerceAtLeast(2.dp)))
                                 .background(
                                     if (active) {
                                         if (state.isDark) Color.White.copy(alpha = 0.15f) else Color.White
@@ -314,88 +314,99 @@ fun ScannerScreen(
             }
         }
 
-        // Access Point List Card
-        item {
-            Column(
+        // Access Point List Header (virtualized rows prevent oversized Haze RenderNodes)
+        item(key = "scanner_ap_header") {
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .liquidGlass()
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Nearby Access Points (${filteredNetworks.size})",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = state.textPrimary
-                    )
-                    Text(
-                        text = "Known Smells · RSSI",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = state.textSecondary
-                    )
-                }
-                HorizontalDivider(color = state.dividerColor)
+                Text(
+                    text = "Nearby Access Points (${filteredNetworks.size})",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = state.textPrimary
+                )
+                Text(
+                    text = "Known Smells · RSSI",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = state.textSecondary
+                )
+            }
+        }
 
-                when {
-                    isScanning && filteredNetworks.isEmpty() -> {
+        when {
+            isScanning && filteredNetworks.isEmpty() -> {
+                item(key = "scanner_loading") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .liquidGlass()
+                    ) {
                         repeat(6) { idx ->
                             SkeletonNetworkRow()
                             if (idx < 5) HorizontalDivider(color = state.dividerColor)
                         }
                     }
-                    filteredNetworks.isEmpty() -> {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 24.dp, vertical = 36.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                }
+            }
+            filteredNetworks.isEmpty() -> {
+                item(key = "scanner_empty") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .liquidGlass()
+                            .padding(horizontal = 24.dp, vertical = 36.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Icon(Icons.Rounded.WifiOff, contentDescription = null, tint = state.textSecondary, modifier = Modifier.size(28.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text("No matching networks found", style = MaterialTheme.typography.titleSmall, color = state.textPrimary)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text("Adjust your search or band filter, or trigger a fresh RF sweep.", style = MaterialTheme.typography.bodySmall, color = state.textSecondary)
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Button(
+                            onClick = {
+                                onSearchChange("")
+                                onBandFilterChange(BandFilter.ALL)
+                                onTriggerScan()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = state.accent.solid, contentColor = state.accent.onSolid),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.bounceClick()
                         ) {
-                            Icon(Icons.Rounded.WifiOff, contentDescription = null, tint = state.textSecondary, modifier = Modifier.size(28.dp))
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Text("No matching networks found", style = MaterialTheme.typography.titleSmall, color = state.textPrimary)
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text("Adjust your search or band filter, or trigger a fresh RF sweep.", style = MaterialTheme.typography.bodySmall, color = state.textSecondary)
-                            Spacer(modifier = Modifier.height(14.dp))
-                            Button(
-                                onClick = {
-                                    onSearchChange("")
-                                    onBandFilterChange(BandFilter.ALL)
-                                    onTriggerScan()
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = state.accent.solid, contentColor = state.accent.onSolid),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.bounceClick()
-                            ) {
-                                Text("Reset Filter & Scan", style = MaterialTheme.typography.labelLarge)
-                            }
+                            Text("Reset Filter & Scan", style = MaterialTheme.typography.labelLarge)
                         }
                     }
-                    else -> {
-                        filteredNetworks.forEachIndexed { idx, net ->
-                            val matchedRule = SnortyLogic.matchNetworkToRule(net, rules)
-                            val isExpanded = expandedBssid != null && expandedBssid.equals(net.bssid, ignoreCase = true)
-                            ScannerApRow(
-                                network = net,
-                                matchedRule = matchedRule,
-                                expanded = isExpanded,
-                                showBssidInList = prefs.showBssidInList,
-                                onToggleExpand = {
-                                    onToggleExpand(if (isExpanded) null else net.bssid)
-                                },
-                                onOpenAgent = { if (matchedRule != null) onOpenAgent(net, matchedRule) },
-                                onOpenSaveModal = { onOpenSaveModal(net) },
-                                onLocateOnMap = { onLocateOnMap(net.bssid) }
-                            )
-                            if (idx < filteredNetworks.lastIndex) {
-                                HorizontalDivider(color = state.dividerColor)
-                            }
-                        }
+                }
+            }
+            else -> {
+                itemsIndexed(
+                    items = filteredNetworks,
+                    key = { _, net -> net.bssid }
+                ) { _, net ->
+                    val matchedRule = SnortyLogic.matchNetworkToRule(net, rules)
+                    val isExpanded = expandedBssid != null && expandedBssid.equals(net.bssid, ignoreCase = true)
+                    Surface(
+                        shape = RoundedCornerShape(state.controlRadius.coerceAtLeast(12.dp)),
+                        color = state.glassFillColor,
+                        border = BorderStroke(1.dp, if (matchedRule != null) state.accent.border else state.glassBorderColor),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        ScannerApRow(
+                            network = net,
+                            matchedRule = matchedRule,
+                            expanded = isExpanded,
+                            showBssidInList = prefs.showBssidInList,
+                            onToggleExpand = {
+                                onToggleExpand(if (isExpanded) null else net.bssid)
+                            },
+                            onOpenAgent = { if (matchedRule != null) onOpenAgent(net, matchedRule) },
+                            onOpenSaveModal = { onOpenSaveModal(net) },
+                            onLocateOnMap = { onLocateOnMap(net.bssid) }
+                        )
                     }
                 }
             }

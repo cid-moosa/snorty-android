@@ -48,10 +48,10 @@ enum class UiDensity(val label: String) {
 }
 
 enum class MapTypeOption(val label: String) {
-    ROADMAP("Roadmap"),
-    HYBRID("Hybrid"),
-    SATELLITE("Satellite"),
-    TERRAIN("Terrain")
+    ROADMAP("Street"),
+    HYBRID("Dark"),
+    SATELLITE("Topo"),
+    TERRAIN("Humanitarian")
 }
 
 @Serializable
@@ -129,7 +129,9 @@ data class WardriveLog(
     val coords: String,
     val lat: Double,
     val lng: Double,
-    val matchedRuleName: String? = null
+    val matchedRuleName: String? = null,
+    val seenCount: Int = 1,
+    val peakLevel: Int = level
 )
 
 data class SnortyPreferences(
@@ -145,7 +147,8 @@ data class SnortyPreferences(
     val defaultMapType: MapTypeOption = MapTypeOption.ROADMAP,
     val autoLocationLifecycle: Boolean = true,
     val locationEnabled: Boolean = true,
-    val wardriveIntervalMs: Long = 3000L
+    val wardriveIntervalMs: Long = 3000L,
+    val operatorAlias: String = ""
 )
 
 data class PasswordCandidate(

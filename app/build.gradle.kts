@@ -14,11 +14,11 @@ val localProps = Properties().apply {
     }
 }
 
-val mapsApiKey: String = (
-    localProps.getProperty("MAPS_API_KEY")
-        ?: System.getenv("MAPS_API_KEY")
+val googleWebClientId: String = (
+    localProps.getProperty("GOOGLE_WEB_CLIENT_ID")
+        ?: System.getenv("GOOGLE_WEB_CLIENT_ID")
         ?: ""
-).trim().ifEmpty { "UNCONFIGURED" }
+).trim().replace("\"", "\\\"")
 
 android {
     namespace = "com.example.snorty"
@@ -28,12 +28,11 @@ android {
         applicationId = "com.example.snorty"
         minSdk = 31
         targetSdk = 35
-        versionCode = 3
-        versionName = "3.0.0"
+        versionCode = 4
+        versionName = "3.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        manifestPlaceholders["MAPS_API_KEY"] = mapsApiKey
-        buildConfigField("String", "MAPS_API_KEY", "\"$mapsApiKey\"")
+        buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientId\"")
     }
 
     buildTypes {
@@ -77,8 +76,7 @@ dependencies {
     ksp(libs.androidx.room.compiler)
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.kotlinx.serialization.json)
-    implementation(libs.maps.compose)
-    implementation(libs.play.services.maps)
+    implementation(libs.osmdroid.android)
     implementation(libs.play.services.location)
     implementation(libs.play.services.auth)
     implementation(libs.haze)

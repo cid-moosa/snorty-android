@@ -53,7 +53,8 @@ data class SnortyUiState(
     val saveModalTarget: WifiNetwork? = null,
     val isAddRuleModalOpen: Boolean = false,
     val authUser: AuthUserSummary? = null,
-    val authLoading: Boolean = false
+    val authLoading: Boolean = false,
+    val isBootReady: Boolean = false
 )
 
 class SnortyViewModel(application: Application) : AndroidViewModel(application) {
@@ -103,6 +104,7 @@ class SnortyViewModel(application: Application) : AndroidViewModel(application) 
             repository.ensureSeeded()
             refreshEnvironmentState()
             registerScanReceiver()
+            _uiState.value = _uiState.value.copy(isBootReady = true)
             if (locationTracker.hasWifiScanPermissions()) {
                 locationTracker.refreshLastLocation()
                 triggerScan()
@@ -500,6 +502,10 @@ class SnortyViewModel(application: Application) : AndroidViewModel(application) 
 
     fun buildWardriveCsv(): String = SnortyLogic.exportWardriveLogsCsv(_uiState.value.wardriveLogs)
 
+    fun setOperatorAlias(alias: String) {
+        updatePreferences { it.copy(operatorAlias = alias.trim().take(40)) }
+    }
+
     fun setAuthLoading(loading: Boolean) {
         _uiState.value = _uiState.value.copy(authLoading = loading)
     }
@@ -515,9 +521,13 @@ class SnortyViewModel(application: Application) : AndroidViewModel(application) 
         }.onFailure { err ->
             _uiState.value = _uiState.value.copy(
                 authLoading = false,
-                statusBanner = "Google Sign-In unavailable (${err.message ?: "OAuth not configured for debug signing"})."
+                statusBanner = err.message ?: "Google Sign-In unavailable for this build."
             )
         }
+    }
+
+    fun postStatus(message: String) {
+        _uiState.value = _uiState.value.copy(statusBanner = message)
     }
 
     fun signOutGoogle() {

@@ -38,6 +38,7 @@ class PreferencesRepository(private val context: Context) {
         val AUTO_LOCATION_LIFECYCLE = booleanPreferencesKey("auto_location_lifecycle")
         val LOCATION_ENABLED = booleanPreferencesKey("location_enabled")
         val WARDRIVE_INTERVAL_MS = longPreferencesKey("wardrive_interval_ms")
+        val OPERATOR_ALIAS = stringPreferencesKey("operator_alias")
     }
 
     val preferencesFlow: Flow<SnortyPreferences> = context.snortyPreferencesStore.data.map { prefs ->
@@ -64,7 +65,8 @@ class PreferencesRepository(private val context: Context) {
             defaultMapType = enumOrDefault(prefs[Keys.DEFAULT_MAP_TYPE], MapTypeOption.ROADMAP),
             autoLocationLifecycle = prefs[Keys.AUTO_LOCATION_LIFECYCLE] ?: true,
             locationEnabled = prefs[Keys.LOCATION_ENABLED] ?: true,
-            wardriveIntervalMs = prefs[Keys.WARDRIVE_INTERVAL_MS] ?: 3000L
+            wardriveIntervalMs = prefs[Keys.WARDRIVE_INTERVAL_MS] ?: 3000L,
+            operatorAlias = prefs[Keys.OPERATOR_ALIAS] ?: ""
         )
     }
 
@@ -83,7 +85,8 @@ class PreferencesRepository(private val context: Context) {
                 defaultMapType = enumOrDefault(mutable[Keys.DEFAULT_MAP_TYPE], MapTypeOption.ROADMAP),
                 autoLocationLifecycle = mutable[Keys.AUTO_LOCATION_LIFECYCLE] ?: true,
                 locationEnabled = mutable[Keys.LOCATION_ENABLED] ?: true,
-                wardriveIntervalMs = mutable[Keys.WARDRIVE_INTERVAL_MS] ?: 3000L
+                wardriveIntervalMs = mutable[Keys.WARDRIVE_INTERVAL_MS] ?: 3000L,
+                operatorAlias = mutable[Keys.OPERATOR_ALIAS] ?: ""
             )
             val next = transform(current)
             mutable[Keys.THEME_MODE] = next.themeMode.name
@@ -99,6 +102,7 @@ class PreferencesRepository(private val context: Context) {
             mutable[Keys.AUTO_LOCATION_LIFECYCLE] = next.autoLocationLifecycle
             mutable[Keys.LOCATION_ENABLED] = next.locationEnabled
             mutable[Keys.WARDRIVE_INTERVAL_MS] = next.wardriveIntervalMs
+            mutable[Keys.OPERATOR_ALIAS] = next.operatorAlias
         }
     }
 

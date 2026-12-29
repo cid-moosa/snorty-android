@@ -1,6 +1,13 @@
 package com.example.snorty.ui.screens
 
+import android.annotation.SuppressLint
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
+import android.graphics.drawable.BitmapDrawable
+import android.view.MotionEvent
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -21,17 +28,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.BookmarkAdded
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CompassCalibration
 import androidx.compose.material.icons.rounded.DeleteSweep
@@ -45,7 +51,6 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Wifi
-import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -55,25 +60,28 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.snorty.BuildConfig
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.example.snorty.logic.SnortyLogic
 import com.example.snorty.model.ConnectionStatus
 import com.example.snorty.model.KnownSmellRule
@@ -93,21 +101,114 @@ import com.example.snorty.ui.theme.SemanticRose
 import com.example.snorty.ui.theme.SemanticSky
 import com.example.snorty.ui.theme.SemanticViolet
 import com.example.snorty.ui.theme.liquidGlass
-import com.google.android.gms.maps.CameraUpdateFactory
-import com.google.android.gms.maps.MapsInitializer
-import com.google.android.gms.maps.model.BitmapDescriptorFactory
-import com.google.android.gms.maps.model.CameraPosition
-import com.google.android.gms.maps.model.LatLng
-import com.google.android.gms.maps.model.LatLngBounds
-import com.google.maps.android.compose.GoogleMap
-import com.google.maps.android.compose.MapProperties
-import com.google.maps.android.compose.MapType
-import com.google.maps.android.compose.MapUiSettings
-import com.google.maps.android.compose.MarkerComposable
-import com.google.maps.android.compose.MarkerInfoWindowContent
-import com.google.maps.android.compose.rememberCameraPositionState
-import com.google.maps.android.compose.rememberUpdatedMarkerState
-import kotlinx.coroutines.launch
+import org.osmdroid.config.Configuration
+import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
+import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import org.osmdroid.tileprovider.tilesource.XYTileSource
+import org.osmdroid.util.BoundingBox
+import org.osmdroid.util.GeoPoint
+import org.osmdroid.views.CustomZoomButtonsController
+import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.mylocation.GpsMyLocationProvider
+import org.osmdroid.views.overlay.mylocation.MyLocationNewOverlay
+import java.io.File
+
+private val CartoDarkTileSource: OnlineTileSourceBase = XYTileSource(
+    "CartoDarkMatter",
+    0,
+    19,
+    256,
+    ".png",
+    arrayOf(
+        "https://a.basemaps.cartocdn.com/dark_all/",
+        "https://b.basemaps.cartocdn.com/dark_all/",
+        "https://c.basemaps.cartocdn.com/dark_all/"
+    ),
+    "© OpenStreetMap contributors © CARTO"
+)
+
+private val OsmHotTileSource: OnlineTileSourceBase = XYTileSource(
+    "OpenStreetMapHOT",
+    0,
+    19,
+    256,
+    ".png",
+    arrayOf(
+        "https://a.tile.openstreetmap.fr/hot/",
+        "https://b.tile.openstreetmap.fr/hot/"
+    ),
+    "© OpenStreetMap contributors, HOT"
+)
+
+private fun buildDarkInvertFilter(): ColorMatrixColorFilter {
+    val invert = ColorMatrix(
+        floatArrayOf(
+            -0.90f, 0f, 0f, 0f, 235f,
+            0f, -0.90f, 0f, 0f, 240f,
+            0f, 0f, -0.85f, 0f, 245f,
+            0f, 0f, 0f, 1f, 0f
+        )
+    )
+    return ColorMatrixColorFilter(invert)
+}
+
+private fun createApMarkerDrawable(
+    context: android.content.Context,
+    fillColor: Color,
+    isSelected: Boolean,
+    hasStagedBadge: Boolean
+): BitmapDrawable {
+    val density = context.resources.displayMetrics.density
+    val sizePx = ((if (isSelected) 34f else 26f) * density).toInt()
+    val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+    val cx = sizePx / 2f
+    val cy = sizePx / 2f
+    val radius = sizePx / 2f - 2f * density
+
+    // Soft outer ring for selected pin
+    if (isSelected) {
+        val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = fillColor.copy(alpha = 0.30f).toArgb()
+            style = Paint.Style.FILL
+        }
+        canvas.drawCircle(cx, cy, sizePx / 2f, haloPaint)
+    }
+
+    val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = fillColor.toArgb()
+        style = Paint.Style.FILL
+    }
+    canvas.drawCircle(cx, cy, radius, fillPaint)
+
+    val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+        style = Paint.Style.STROKE
+        strokeWidth = (if (isSelected) 2.5f else 1.8f) * density
+    }
+    canvas.drawCircle(cx, cy, radius, borderPaint)
+
+    // Simple center signal dot inside marker
+    val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+        style = Paint.Style.FILL
+    }
+    canvas.drawCircle(cx, cy, 3.2f * density, dotPaint)
+
+    if (hasStagedBadge) {
+        val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = SemanticAmber.toArgb()
+            style = Paint.Style.FILL
+        }
+        val bx = sizePx - 5f * density
+        val by = 5f * density
+        canvas.drawCircle(bx, by, 4f * density, badgePaint)
+        canvas.drawCircle(bx, by, 4f * density, borderPaint.apply { strokeWidth = 1f * density })
+    }
+
+    return BitmapDrawable(context.resources, bmp)
+}
 
 @Composable
 fun WardriveScreen(
@@ -144,15 +245,15 @@ fun WardriveScreen(
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 104.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         // Header + Export / Clear Actions
-        item {
+        item(key = "wd_header") {
             Column(modifier = Modifier.padding(horizontal = 4.dp)) {
                 Text("Wardrive Map & Audit Log", style = MaterialTheme.typography.headlineMedium, color = state.textPrimary)
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    "Plot scanned APs on Google Maps, save credentials offline, and capture rolling GPS sweeps.",
+                    "Live OpenStreetMap view (no API key needed) with deduplicated GPS logging.",
                     style = MaterialTheme.typography.bodySmall,
                     color = state.textSecondary
                 )
@@ -184,7 +285,7 @@ fun WardriveScreen(
         }
 
         // Session Controller Glass Card
-        item {
+        item(key = "wd_controller") {
             val spinTransition = rememberInfiniteTransition(label = "wardriveCompass")
             val spinAngle by spinTransition.animateFloat(
                 initialValue = 0f,
@@ -234,7 +335,7 @@ fun WardriveScreen(
                                 }
                             }
                             Text(
-                                text = if (isWardriving) "Active sweep — runs across all tabs" else "Tap Start to log continuous GPS sweeps",
+                                text = if (isWardriving) "Active sweep — deduplicating by BSSID" else "Tap Start to log unique GPS sightings",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = state.textSecondary
                             )
@@ -270,19 +371,18 @@ fun WardriveScreen(
                 HorizontalDivider(color = state.dividerColor)
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // 4-Column Metric Strip
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    WardriveMetricCell("Total Scans", "$totalScans", state.textPrimary, Modifier.weight(1f))
-                    WardriveMetricCell("Mapped APs", "${maxOf(uniqueAps, networks.size)}", state.accent.text, Modifier.weight(1f))
-                    WardriveMetricCell("Buffer", "${logs.size}/${SnortyLogic.MAX_WARDRIVE_LOG_BUFFER}", state.textPrimary, Modifier.weight(1f))
+                    WardriveMetricCell("Sweeps", "$totalScans", state.textPrimary, Modifier.weight(1f))
+                    WardriveMetricCell("Unique APs", "${maxOf(uniqueAps, networks.size)}", state.accent.text, Modifier.weight(1f))
+                    WardriveMetricCell("Log Size", "${logs.size}/${SnortyLogic.MAX_WARDRIVE_LOG_BUFFER}", state.textPrimary, Modifier.weight(1f))
                     WardriveMetricCell("Smells", "$matchedSightings", state.textPrimary, Modifier.weight(1f))
                 }
             }
         }
 
-        // Interactive Google Map Panel
-        item {
-            WardriveGoogleMapPanel(
+        // Interactive Free OpenStreetMap Panel (zero API keys)
+        item(key = "wd_map") {
+            WardriveOsmMapPanel(
                 networks = networks,
                 rules = rules,
                 focusedBssid = focusedBssid,
@@ -292,14 +392,13 @@ fun WardriveScreen(
                 fitTrigger = fitTrigger,
                 onSelectMapType = { activeMapType = it },
                 onTriggerFitAll = { fitTrigger += 1 },
-                onSelectBssid = onSelectBssid,
-                onConnectOrStage = onConnectOrStage
+                onSelectBssid = onSelectBssid
             )
         }
 
-        // Interactive Selected Pin Quick Card (clickable Connect / Stage Offline & Save / Edit)
+        // Interactive Selected Pin Quick Card
         if (focusedNetwork != null) {
-            item {
+            item(key = "wd_selected_${focusedNetwork.bssid}") {
                 val isStaged = focusedNetwork.connectionStatus == ConnectionStatus.STAGED_OFFLINE
                 val isConnected = focusedNetwork.connectionStatus == ConnectionStatus.CONNECTED
                 val matched = SnortyLogic.matchNetworkToRule(focusedNetwork, rules)
@@ -405,30 +504,33 @@ fun WardriveScreen(
             }
         }
 
-        // Live Audit Log List
-        item {
-            Column(
+        // Audit Log Header
+        item(key = "wd_log_header") {
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .liquidGlass()
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Live Audit Log", style = MaterialTheme.typography.titleSmall, color = state.textPrimary)
-                    Text(
-                        text = "${logs.size} ${if (logs.size == 1) "entry" else "entries"}",
-                        style = MonoTelemetryStyle.copy(fontSize = 11.sp),
-                        color = state.textSecondary
-                    )
-                }
-                HorizontalDivider(color = state.dividerColor)
+                Text("Unique Sightings Log", style = MaterialTheme.typography.titleSmall, color = state.textPrimary)
+                Text(
+                    text = "${logs.size} unique ${if (logs.size == 1) "AP" else "APs"}",
+                    style = MonoTelemetryStyle.copy(fontSize = 11.sp),
+                    color = state.textSecondary
+                )
+            }
+        }
 
-                if (logs.isEmpty()) {
+        // Empty State or Virtualized Per-AP Rows (no duplicate stacking, no giant Haze blur)
+        if (logs.isEmpty()) {
+            item(key = "wd_log_empty") {
+                Surface(
+                    shape = RoundedCornerShape(state.cardRadius),
+                    color = state.glassFillColor,
+                    border = BorderStroke(1.dp, state.glassBorderColor),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -440,94 +542,116 @@ fun WardriveScreen(
                         Text("Audit log is empty", style = MaterialTheme.typography.titleSmall, color = state.textPrimary)
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            "Press Start to stream timestamped GPS sightings and tap any entry to pan the Google Map to its pin.",
+                            "Press Start to capture unique APs with GPS coordinates. Repeated scans update the same row and bump its seen count.",
                             style = MaterialTheme.typography.bodySmall,
                             color = state.textSecondary
                         )
                     }
-                } else {
-                    logs.forEachIndexed { idx, log ->
-                        val isFocused = focusedBssid != null && focusedBssid.equals(log.bssid, ignoreCase = true)
-                        val matchedNet = networks.find { it.bssid.equals(log.bssid, ignoreCase = true) }
+                }
+            }
+        } else {
+            itemsIndexed(
+                items = logs,
+                key = { _, log -> log.bssid }
+            ) { _, log ->
+                val isFocused = focusedBssid != null && focusedBssid.equals(log.bssid, ignoreCase = true)
+                val matchedNet = networks.find { it.bssid.equals(log.bssid, ignoreCase = true) }
 
-                        Row(
+                Surface(
+                    shape = RoundedCornerShape(state.controlRadius.coerceAtLeast(12.dp)),
+                    color = if (isFocused) state.accent.soft else state.glassFillColor,
+                    border = BorderStroke(1.dp, if (isFocused) state.accent.border else state.glassBorderColor),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onSelectBssid(log.bssid) }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = state.rowVerticalPadding),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .background(if (isFocused) state.accent.soft else Color.Transparent)
-                                .clickable { onSelectBssid(log.bssid) }
-                                .padding(horizontal = 14.dp, vertical = state.rowVerticalPadding),
-                            verticalAlignment = Alignment.CenterVertically
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (log.matchedRuleName != null) state.accent.soft else state.glassSubtleFillColor)
+                                .border(1.dp, if (log.matchedRuleName != null) state.accent.border else state.glassBorderColor, RoundedCornerShape(10.dp)),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (log.matchedRuleName != null) state.accent.soft else state.glassSubtleFillColor)
-                                    .border(1.dp, if (log.matchedRuleName != null) state.accent.border else state.glassBorderColor, RoundedCornerShape(10.dp)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Wifi,
-                                    contentDescription = null,
-                                    tint = if (log.matchedRuleName != null) state.accent.text else state.textSecondary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.width(10.dp))
-
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = log.ssid.ifBlank { "<Hidden SSID>" },
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = if (log.matchedRuleName != null) state.accent.text else state.textPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
-                                    if (log.matchedRuleName != null) {
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            text = "· ${log.matchedRuleName}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = state.accent.text,
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                                val sub = buildString {
-                                    if (prefs.showBssidInList) {
-                                        append(log.bssid)
-                                        append(" · ")
-                                    }
-                                    append(SnortyLogic.getFrequencyBand(log.frequency))
-                                    append(" · ")
-                                    append(log.timestamp)
-                                }
-                                Text(sub, style = MaterialTheme.typography.bodySmall, fontSize = 11.sp, color = state.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-
-                            if (matchedNet != null) {
-                                IconButton(
-                                    onClick = { onOpenSaveModal(matchedNet) },
-                                    modifier = Modifier.size(32.dp)
-                                ) {
-                                    Icon(Icons.Rounded.Key, contentDescription = "Save credentials", tint = state.textSecondary, modifier = Modifier.size(16.dp))
-                                }
-                            }
-
-                            Text(
-                                text = "${log.level} dBm",
-                                style = MonoTelemetryStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
-                                color = state.textPrimary
+                            Icon(
+                                imageVector = Icons.Rounded.Wifi,
+                                contentDescription = null,
+                                tint = if (log.matchedRuleName != null) state.accent.text else state.textSecondary,
+                                modifier = Modifier.size(16.dp)
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            SignalBars(levelDbm = log.level, highlightAccent = log.matchedRuleName != null)
                         }
-                        if (idx < logs.lastIndex) {
-                            HorizontalDivider(color = state.dividerColor)
+
+                        Spacer(modifier = Modifier.width(10.dp))
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = log.ssid.ifBlank { "<Hidden SSID>" },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = if (log.matchedRuleName != null) state.accent.text else state.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                if (log.seenCount > 1) {
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "×${log.seenCount}",
+                                        style = MonoTelemetryStyle.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                                        color = state.accent.text,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(state.accent.soft)
+                                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                                    )
+                                }
+                                if (log.matchedRuleName != null) {
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "· ${log.matchedRuleName}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = state.accent.text,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            val sub = buildString {
+                                if (prefs.showBssidInList) {
+                                    append(log.bssid)
+                                    append(" · ")
+                                }
+                                append(SnortyLogic.getFrequencyBand(log.frequency))
+                                append(" · ")
+                                append(log.timestamp)
+                                if (log.peakLevel > log.level) {
+                                    append(" · peak ${log.peakLevel} dBm")
+                                }
+                            }
+                            Text(sub, style = MaterialTheme.typography.bodySmall, fontSize = 11.sp, color = state.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
+
+                        if (matchedNet != null) {
+                            IconButton(
+                                onClick = { onOpenSaveModal(matchedNet) },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(Icons.Rounded.Key, contentDescription = "Save credentials", tint = state.textSecondary, modifier = Modifier.size(16.dp))
+                            }
+                        }
+
+                        Text(
+                            text = "${log.level} dBm",
+                            style = MonoTelemetryStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                            color = state.textPrimary
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        SignalBars(levelDbm = log.level, highlightAccent = log.matchedRuleName != null)
                     }
                 }
             }
@@ -535,8 +659,9 @@ fun WardriveScreen(
     }
 }
 
+@SuppressLint("ClickableViewAccessibility")
 @Composable
-private fun WardriveGoogleMapPanel(
+private fun WardriveOsmMapPanel(
     networks: List<WifiNetwork>,
     rules: List<KnownSmellRule>,
     focusedBssid: String?,
@@ -546,46 +671,26 @@ private fun WardriveGoogleMapPanel(
     fitTrigger: Int,
     onSelectMapType: (MapTypeOption) -> Unit,
     onTriggerFitAll: () -> Unit,
-    onSelectBssid: (String?) -> Unit,
-    onConnectOrStage: (WifiNetwork) -> Unit
+    onSelectBssid: (String?) -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val state = LocalSnortyThemeState.current
-    val scope = rememberCoroutineScope()
 
-    val defaultTarget = remember(networks) {
-        val first = networks.firstOrNull { it.lat != 0.0 && it.lng != 0.0 }
-        if (first != null) LatLng(first.lat, first.lng)
-        else LatLng(SnortyLogic.DEFAULT_LAT, SnortyLogic.DEFAULT_LNG)
+    // Configure osmdroid once using app-local cache (no storage permission or API key needed)
+    remember(context) {
+        val cfg = Configuration.getInstance()
+        cfg.userAgentValue = "${context.packageName}/3.1 (OpenStreetMap)"
+        val base = File(context.cacheDir, "osmdroid").apply { mkdirs() }
+        cfg.osmdroidBasePath = base
+        cfg.osmdroidTileCache = File(base, "tiles").apply { mkdirs() }
+        true
     }
 
-    val cameraPositionState = rememberCameraPositionState {
-        position = CameraPosition.fromLatLngZoom(defaultTarget, 15f)
-    }
-
-    // Animate camera to focused pin when tapped in Audit Log or Scanner
-    LaunchedEffect(focusedBssid, networks) {
-        if (focusedBssid == null) return@LaunchedEffect
-        val target = networks.find { it.bssid.equals(focusedBssid, ignoreCase = true) } ?: return@LaunchedEffect
-        val pos = LatLng(target.lat, target.lng)
-        val nextZoom = maxOf(cameraPositionState.position.zoom, 16f)
-        try {
-            cameraPositionState.animate(CameraUpdateFactory.newLatLngZoom(pos, nextZoom), 450)
-        } catch (_: Throwable) {
-        }
-    }
-
-    // Fit All Bounds
-    LaunchedEffect(fitTrigger) {
-        if (fitTrigger == 0 || networks.isEmpty()) return@LaunchedEffect
-        val valid = networks.filter { it.lat.isFinite() && it.lng.isFinite() }
-        if (valid.isEmpty()) return@LaunchedEffect
-        try {
-            val builder = LatLngBounds.Builder()
-            valid.forEach { builder.include(LatLng(it.lat, it.lng)) }
-            cameraPositionState.animate(CameraUpdateFactory.newLatLngBounds(builder.build(), 80), 500)
-        } catch (_: Throwable) {
-        }
+    val defaultPoint = remember(networks) {
+        val first = networks.firstOrNull { it.lat.isFinite() && it.lng.isFinite() && (it.lat != 0.0 || it.lng != 0.0) }
+        if (first != null) GeoPoint(first.lat, first.lng)
+        else GeoPoint(SnortyLogic.DEFAULT_LAT, SnortyLogic.DEFAULT_LNG)
     }
 
     val mapStats = remember(networks) {
@@ -595,21 +700,136 @@ private fun WardriveGoogleMapPanel(
         Triple(inRange, outOfRange, saved)
     }
 
-    val googleMapType = when (mapTypeOption) {
-        MapTypeOption.ROADMAP -> MapType.NORMAL
-        MapTypeOption.HYBRID -> MapType.HYBRID
-        MapTypeOption.SATELLITE -> MapType.SATELLITE
-        MapTypeOption.TERRAIN -> MapType.TERRAIN
+    val mapView = remember {
+        MapView(context).apply {
+            setMultiTouchControls(true)
+            zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
+            controller.setZoom(15.0)
+            controller.setCenter(defaultPoint)
+            isTilesScaledToDpi = true
+            // Prevent LazyColumn from stealing pan/zoom gestures inside the map
+            setOnTouchListener { v, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE ->
+                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                        v.parent?.requestDisallowInterceptTouchEvent(false)
+                }
+                false
+            }
+        }
     }
 
-    val transparentIcon = remember {
-        try {
-            MapsInitializer.initialize(context.applicationContext)
-            val bmp = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
-            BitmapDescriptorFactory.fromBitmap(bmp)
-        } catch (_: Throwable) {
-            null
+    val locationOverlay = remember(mapView) {
+        MyLocationNewOverlay(GpsMyLocationProvider(context), mapView)
+    }
+
+    DisposableEffect(lifecycleOwner, mapView) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    mapView.onResume()
+                    if (hasLocationPermission) {
+                        try {
+                            locationOverlay.enableMyLocation()
+                        } catch (_: SecurityException) {
+                        }
+                    }
+                }
+                Lifecycle.Event.ON_PAUSE -> {
+                    locationOverlay.disableMyLocation()
+                    mapView.onPause()
+                }
+                else -> Unit
+            }
         }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            locationOverlay.disableMyLocation()
+            mapView.onDetach()
+        }
+    }
+
+    // Apply tile source & dark mode color matrix cleanly
+    LaunchedEffect(mapTypeOption, state.isDark) {
+        val source = when (mapTypeOption) {
+            MapTypeOption.ROADMAP -> TileSourceFactory.MAPNIK
+            MapTypeOption.HYBRID -> CartoDarkTileSource
+            MapTypeOption.SATELLITE -> TileSourceFactory.OpenTopo
+            MapTypeOption.TERRAIN -> OsmHotTileSource
+        }
+        mapView.setTileSource(source)
+        mapView.overlayManager.tilesOverlay.setColorFilter(
+            if (state.isDark && mapTypeOption == MapTypeOption.ROADMAP) buildDarkInvertFilter() else null
+        )
+        mapView.invalidate()
+    }
+
+    // Pan smoothly to focused AP
+    LaunchedEffect(focusedBssid, networks) {
+        if (focusedBssid == null) return@LaunchedEffect
+        val target = networks.find { it.bssid.equals(focusedBssid, ignoreCase = true) } ?: return@LaunchedEffect
+        if (!target.lat.isFinite() || !target.lng.isFinite()) return@LaunchedEffect
+        mapView.controller.animateTo(GeoPoint(target.lat, target.lng), maxOf(mapView.zoomLevelDouble, 16.5), 400L)
+    }
+
+    // Fit all mapped APs
+    LaunchedEffect(fitTrigger) {
+        if (fitTrigger == 0) return@LaunchedEffect
+        val valid = networks.filter { it.lat.isFinite() && it.lng.isFinite() && (it.lat != 0.0 || it.lng != 0.0) }
+        if (valid.isEmpty()) return@LaunchedEffect
+        if (valid.size == 1) {
+            mapView.controller.animateTo(GeoPoint(valid[0].lat, valid[0].lng), 16.0, 400L)
+        } else {
+            try {
+                val box = BoundingBox.fromGeoPoints(valid.map { GeoPoint(it.lat, it.lng) })
+                mapView.zoomToBoundingBox(box, true, 90)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    // Keep markers synced cleanly
+    LaunchedEffect(networks, rules, focusedBssid, state.accent.solid, hasLocationPermission) {
+        mapView.overlays.clear()
+        if (hasLocationPermission) {
+            try {
+                if (!locationOverlay.isMyLocationEnabled) locationOverlay.enableMyLocation()
+                mapView.overlays.add(locationOverlay)
+            } catch (_: SecurityException) {
+            }
+        }
+        networks.forEach { net ->
+            if (!net.lat.isFinite() || !net.lng.isFinite()) return@forEach
+            val isMatched = SnortyLogic.matchNetworkToRule(net, rules) != null
+            val isSelected = focusedBssid != null && focusedBssid.equals(net.bssid, ignoreCase = true)
+            val isSaved = net.isSavedProfile
+            val isStaged = net.connectionStatus == ConnectionStatus.STAGED_OFFLINE
+            val isConnected = net.connectionStatus == ConnectionStatus.CONNECTED
+
+            val pinBg = when {
+                isConnected -> Color(0xFF10B981)
+                !net.inRange -> SemanticViolet
+                isSaved -> SemanticSky
+                isMatched -> state.accent.solid
+                else -> Color(0xFF0F172A)
+            }
+
+            val marker = Marker(mapView).apply {
+                position = GeoPoint(net.lat, net.lng)
+                title = net.ssid.ifBlank { "<Hidden SSID>" }
+                snippet = "${net.bssid} · ${net.level} dBm"
+                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                icon = createApMarkerDrawable(context, pinBg, isSelected, isStaged)
+                setOnMarkerClickListener { _, _ ->
+                    onSelectBssid(net.bssid)
+                    true
+                }
+            }
+            mapView.overlays.add(marker)
+        }
+        mapView.invalidate()
     }
 
     Column(
@@ -628,15 +848,13 @@ private fun WardriveGoogleMapPanel(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = state.accent.text, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Geolocated AP Map", style = MaterialTheme.typography.titleSmall, color = state.textPrimary)
+                Text("OpenStreetMap", style = MaterialTheme.typography.titleSmall, color = state.textPrimary)
                 Spacer(modifier = Modifier.width(5.dp))
                 Text("· ${networks.size} pins", style = MonoTelemetryStyle.copy(fontSize = 11.sp), color = state.textSecondary)
             }
 
             Surface(
-                onClick = {
-                    scope.launch { onTriggerFitAll() }
-                },
+                onClick = onTriggerFitAll,
                 shape = RoundedCornerShape(10.dp),
                 color = state.glassSubtleFillColor,
                 border = BorderStroke(1.dp, state.glassBorderColor),
@@ -650,7 +868,7 @@ private fun WardriveGoogleMapPanel(
             }
         }
 
-        // Map style segmented selector
+        // Free OSM map style segmented selector
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -662,10 +880,10 @@ private fun WardriveGoogleMapPanel(
             horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             listOf(
-                MapTypeOption.ROADMAP to "Map",
-                MapTypeOption.HYBRID to "Hybrid",
-                MapTypeOption.SATELLITE to "Satellite",
-                MapTypeOption.TERRAIN to "Terrain"
+                MapTypeOption.ROADMAP to "Street",
+                MapTypeOption.HYBRID to "Dark",
+                MapTypeOption.SATELLITE to "Topo",
+                MapTypeOption.TERRAIN to "HOT"
             ).forEach { (type, label) ->
                 val active = mapTypeOption == type
                 Box(
@@ -692,180 +910,35 @@ private fun WardriveGoogleMapPanel(
             }
         }
 
-        // 300.dp Google Map Canvas
+        // 320.dp Live OpenStreetMap Canvas
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(300.dp)
+                .height(320.dp)
         ) {
-            GoogleMap(
-                modifier = Modifier.fillMaxSize(),
-                cameraPositionState = cameraPositionState,
-                properties = MapProperties(
-                    mapType = googleMapType,
-                    isMyLocationEnabled = hasLocationPermission
-                ),
-                uiSettings = MapUiSettings(
-                    zoomControlsEnabled = false,
-                    mapToolbarEnabled = false,
-                    myLocationButtonEnabled = hasLocationPermission
-                ),
-                onMapClick = { onSelectBssid(null) }
+            AndroidView(
+                factory = { mapView },
+                modifier = Modifier.fillMaxSize()
+            )
+
+            // Subtle attribution badge (required by OpenStreetMap license)
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = state.glassStrongFillColor,
+                border = BorderStroke(1.dp, state.glassBorderColor),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(8.dp)
             ) {
-                networks.forEach { net ->
-                    val isMatched = SnortyLogic.matchNetworkToRule(net, rules) != null
-                    val isSelected = focusedBssid != null && focusedBssid.equals(net.bssid, ignoreCase = true)
-                    val isSaved = net.isSavedProfile
-                    val isStaged = net.connectionStatus == ConnectionStatus.STAGED_OFFLINE
-                    val isConnected = net.connectionStatus == ConnectionStatus.CONNECTED
-
-                    val pinBg = when {
-                        isConnected -> Color(0xFF10B981)
-                        !net.inRange -> SemanticViolet
-                        isSaved -> SemanticSky
-                        isMatched -> state.accent.solid
-                        else -> Color(0xFF0F172A)
-                    }
-
-                    val markerState = rememberUpdatedMarkerState(position = LatLng(net.lat, net.lng))
-
-                    MarkerComposable(
-                        net.bssid,
-                        isSelected,
-                        isConnected,
-                        isStaged,
-                        isSaved,
-                        isMatched,
-                        net.inRange,
-                        state = markerState,
-                        anchor = Offset(0.5f, 0.5f),
-                        zIndex = when {
-                            isSelected -> 40f
-                            isSaved -> 20f
-                            else -> 10f
-                        },
-                        onClick = {
-                            onSelectBssid(net.bssid)
-                            true
-                        }
-                    ) {
-                        Box(modifier = Modifier.size(if (isSelected) 36.dp else 28.dp)) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .clip(CircleShape)
-                                    .background(pinBg)
-                                    .border(
-                                        width = 2.dp,
-                                        color = if (isSelected) Color.White else Color.White.copy(alpha = 0.85f),
-                                        shape = CircleShape
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = when {
-                                        !net.inRange -> Icons.Rounded.WifiOff
-                                        isSaved -> Icons.Rounded.BookmarkAdded
-                                        else -> Icons.Rounded.Wifi
-                                    },
-                                    contentDescription = net.ssid,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(if (isSelected) 16.dp else 13.dp)
-                                )
-                            }
-                            if (isStaged) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(10.dp)
-                                        .align(Alignment.TopEnd)
-                                        .clip(CircleShape)
-                                        .background(SemanticAmber)
-                                        .border(1.dp, Color.White, CircleShape)
-                                )
-                            }
-                        }
-                    }
-
-                    // Rich Compose MarkerInfoWindowContent for focused pin
-                    if (isSelected && transparentIcon != null) {
-                        val infoState = rememberUpdatedMarkerState(position = LatLng(net.lat, net.lng))
-                        LaunchedEffect(net.bssid, isSelected) {
-                            infoState.showInfoWindow()
-                        }
-                        MarkerInfoWindowContent(
-                            state = infoState,
-                            icon = transparentIcon,
-                            anchor = Offset(0.5f, 0.5f),
-                            infoWindowAnchor = Offset(0.5f, 0f),
-                            onInfoWindowClick = { onConnectOrStage(net) }
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .width(220.dp)
-                                    .padding(8.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = net.ssid.ifBlank { "<Hidden SSID>" },
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 13.sp,
-                                        color = Color(0xFF0F172A),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Text(
-                                        text = "${net.level} dBm",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = Color(0xFF334155)
-                                    )
-                                }
-                                Text(
-                                    text = "${net.bssid} · ${SnortyLogic.getFrequencyBand(net.frequency)} CH ${SnortyLogic.frequencyToChannel(net.frequency)}",
-                                    fontSize = 10.sp,
-                                    color = Color(0xFF475569)
-                                )
-                                Text(
-                                    text = when {
-                                        isConnected -> "Connected"
-                                        isStaged -> "Pre-staged (Auto-connect)"
-                                        net.inRange -> "In RF Range"
-                                        else -> "Out of Range"
-                                    },
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (isStaged) Color(0xFF6D28D9) else Color(0xFF047857)
-                                )
-                            }
-                        }
-                    }
-                }
+                Text(
+                    text = "© OpenStreetMap",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                    color = state.textSecondary,
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                )
             }
 
-            if (BuildConfig.MAPS_API_KEY == "UNCONFIGURED") {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = state.glassStrongFillColor,
-                    border = BorderStroke(1.dp, state.glassBorderColor),
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(10.dp)
-                ) {
-                    Text(
-                        text = "Add MAPS_API_KEY in local.properties for live Google map tiles",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = state.textPrimary,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                    )
-                }
-            }
-
-            // Optional Floating Glass Map Telemetry HUD
+            // Optional Map Telemetry HUD
             if (showTelemetry) {
                 Row(
                     modifier = Modifier

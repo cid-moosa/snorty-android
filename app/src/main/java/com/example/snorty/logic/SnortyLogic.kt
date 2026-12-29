@@ -310,12 +310,62 @@ object SnortyLogic {
             }
     }
 
+    /**
+     * Merges a new Wardrive scan batch into [existing] without stacking duplicate BSSIDs.
+     * Existing entries are updated in place with the latest timestamp/signal/GPS fix,
+     * an incremented [WardriveLog.seenCount], and the strongest [WardriveLog.peakLevel].
+     */
     fun appendWardriveLogs(
         existing: List<WardriveLog>,
         newBatch: List<WardriveLog>,
         maxCap: Int = MAX_WARDRIVE_LOG_BUFFER
     ): List<WardriveLog> {
-        return (newBatch + existing).take(maxCap)
+        val byBssid = LinkedHashMap<String, WardriveLog>()
+
+        // Process incoming items first so the freshest sightings stay at the top.
+        val existingByBssid = existing.associateBy { it.bssid.trim().uppercase(Locale.US) }
+
+        for (incoming in newBatch) {
+            val key = incoming.bssid.trim().uppercase(Locale.US)
+            if (key.isEmpty()) continue
+            val current = byBssid[key] ?: existingByBssid[key]
+            byBssid[key] = if (current == null) {
+                incoming.copy(
+                    bssid = key,
+                    seenCount = incoming.seenCount.coerceAtLeast(1),
+                    peakLevel = incoming.peakLevel
+                )
+            } else {
+                val hasBetterFix = incoming.lat != 0.0 && incoming.lng != 0.0 &&
+                    (incoming.lat != DEFAULT_LAT || incoming.lng != DEFAULT_LNG ||
+                        (current.lat == DEFAULT_LAT && current.lng == DEFAULT_LNG))
+                current.copy(
+                    id = current.id,
+                    ssid = incoming.ssid.ifBlank { current.ssid },
+                    bssid = key,
+                    level = incoming.level,
+                    frequency = incoming.frequency,
+                    capabilities = incoming.capabilities.ifBlank { current.capabilities },
+                    timestamp = incoming.timestamp,
+                    coords = if (hasBetterFix) incoming.coords else current.coords,
+                    lat = if (hasBetterFix) incoming.lat else current.lat,
+                    lng = if (hasBetterFix) incoming.lng else current.lng,
+                    matchedRuleName = incoming.matchedRuleName ?: current.matchedRuleName,
+                    seenCount = current.seenCount + 1,
+                    peakLevel = max(current.peakLevel, max(current.level, incoming.level))
+                )
+            }
+        }
+
+        // Preserve previously seen APs that were not part of this sweep.
+        for (old in existing) {
+            val key = old.bssid.trim().uppercase(Locale.US)
+            if (key.isNotEmpty() && !byBssid.containsKey(key)) {
+                byBssid[key] = old.copy(bssid = key)
+            }
+        }
+
+        return byBssid.values.take(maxCap)
     }
 
     fun countUniqueBssids(logs: List<WardriveLog>): Int =
@@ -337,7 +387,7 @@ object SnortyLogic {
     }
 
     fun exportWardriveLogsCsv(logs: List<WardriveLog>): String {
-        val header = "Timestamp,SSID,BSSID,Signal_dBm,Frequency_MHz,Security,Coordinates,Matched_Rule"
+        val header = "Timestamp,SSID,BSSID,Signal_dBm,Peak_dBm,Seen_Count,Frequency_MHz,Security,Coordinates,Matched_Rule"
         val rows = logs.map { log ->
             val safeSsid = "\"${log.ssid.replace("\"", "\"\"")}\""
             val safeCap = "\"${log.capabilities.replace("\"", "\"\"")}\""
@@ -347,6 +397,8 @@ object SnortyLogic {
                 safeSsid,
                 log.bssid,
                 log.level.toString(),
+                log.peakLevel.toString(),
+                log.seenCount.toString(),
                 log.frequency.toString(),
                 safeCap,
                 "\"${log.coords}\"",

@@ -123,7 +123,7 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(state.controlRadius - 4.dp))
+                                .clip(RoundedCornerShape((state.controlRadius - 4.dp).coerceAtLeast(2.dp)))
                                 .background(
                                     if (selected) {
                                         if (state.isDark) Color.White.copy(alpha = 0.15f) else Color.White
@@ -357,12 +357,16 @@ fun SettingsScreen(
                         }
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
-                            Text("Account Sync", style = MaterialTheme.typography.titleSmall, color = state.textPrimary)
+                            Text("Profile & Optional Google Sign-In", style = MaterialTheme.typography.titleSmall, color = state.textPrimary)
                             Text(
-                                text = authUser?.email ?: authUser?.displayName ?: "Back up your Vault, rules, and UI settings",
+                                text = when {
+                                    authUser != null -> authUser.email ?: authUser.displayName ?: "Signed in with Google"
+                                    prefs.operatorAlias.isNotBlank() -> "Local profile: ${prefs.operatorAlias}"
+                                    else -> "Optional OAuth (no cloud sync; use .snorty backups)"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = state.textSecondary,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
@@ -489,7 +493,7 @@ private fun <T> SegmentedSettingRow(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(state.controlRadius - 4.dp))
+                        .clip(RoundedCornerShape((state.controlRadius - 4.dp).coerceAtLeast(2.dp)))
                         .background(
                             if (active) {
                                 if (state.isDark) Color.White.copy(alpha = 0.15f) else Color.White

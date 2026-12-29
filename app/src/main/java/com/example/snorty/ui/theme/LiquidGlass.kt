@@ -211,13 +211,15 @@ fun Modifier.liquidGlass(
         .border(BorderStroke(1.dp, resolvedBorder), resolvedShape)
         .drawWithContent {
             drawContent()
-            // Subtle top inner specular highlight edge
-            drawLine(
-                color = specularColor,
-                start = Offset(x = 12f, y = 1.dp.toPx()),
-                end = Offset(x = size.width - 12f, y = 1.dp.toPx()),
-                strokeWidth = 1.dp.toPx()
-            )
+            // Subtle top inner specular highlight edge (guarded against narrow layouts)
+            if (size.width > 24f) {
+                drawLine(
+                    color = specularColor,
+                    start = Offset(x = 12f, y = 1.dp.toPx()),
+                    end = Offset(x = size.width - 12f, y = 1.dp.toPx()),
+                    strokeWidth = 1.dp.toPx()
+                )
+            }
         }
 }
 
