@@ -18,6 +18,7 @@ playServicesAuth = "21.3.0"
 firebaseBom = "33.16.0"
 googleServices = "4.6.0"
 haze = "1.5.4"
+zxing = "3.5.3"
 coroutinesTest = "1.10.1"
 
 [libraries]
@@ -51,6 +52,7 @@ firebase-bom = { group = "com.google.firebase", name = "firebase-bom", version.r
 firebase-auth = { group = "com.google.firebase", name = "firebase-auth" }
 firebase-firestore = { group = "com.google.firebase", name = "firebase-firestore" }
 haze = { group = "dev.chrisbanes.haze", name = "haze", version.ref = "haze" }
+zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxing" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

@@ -422,10 +422,16 @@ class MainActivity : ComponentActivity() {
                                         onExportBundle = ::launchBundleExport,
                                         onExportCsv = ::launchCsvExport,
                                         onOpenSaveModal = { viewModel.openSaveModal(it) },
+                                        onOpenAgent = { net, rule -> viewModel.openAgent(net, rule) },
+                                        onQuickConnectSmell = { net, rule ->
+                                            val pass = SnortyLogic.generateRulePassword(rule, net)
+                                            viewModel.connectWithSnortyAgent(net, pass)
+                                        },
                                         onConnectOrStage = { viewModel.connectOrStageNetwork(it) }
                                     )
                                     NavTab.VAULT -> VaultScreen(
                                         networks = networks,
+                                        rules = rules,
                                         importOutcome = uiState.importOutcome,
                                         authUser = uiState.authUser,
                                         authLoading = uiState.authLoading,

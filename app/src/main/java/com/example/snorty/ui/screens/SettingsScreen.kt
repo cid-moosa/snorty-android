@@ -54,7 +54,6 @@ import androidx.compose.ui.unit.sp
 import com.example.snorty.model.AuthUserSummary
 import com.example.snorty.model.CornerStyle
 import com.example.snorty.model.GlassIntensity
-import com.example.snorty.model.MapTypeOption
 import com.example.snorty.model.SnortyPreferences
 import com.example.snorty.model.SnortyThemeMode
 import com.example.snorty.model.UiDensity
@@ -219,15 +218,6 @@ fun SettingsScreen(
                     options = UiDensity.entries.map { it to it.label },
                     selected = prefs.density,
                     onSelect = { d -> onUpdatePreferences { it.copy(density = d) } }
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-                SegmentedSettingRow(
-                    title = "Default Map Style",
-                    badge = prefs.defaultMapType.label.uppercase(),
-                    options = MapTypeOption.entries.map { it to it.label },
-                    selected = prefs.defaultMapType,
-                    onSelect = { m -> onUpdatePreferences { it.copy(defaultMapType = m) } }
                 )
 
                 Spacer(modifier = Modifier.height(14.dp))

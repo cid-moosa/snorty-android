@@ -199,6 +199,51 @@ object SnortyLogic {
         }
     }
 
+    /**
+     * Escapes special characters per the Wi-Fi QR Code specification (\ ; , " :).
+     */
+    fun escapeWifiQrField(value: String): String {
+        val sb = StringBuilder(value.length)
+        for (ch in value) {
+            when (ch) {
+                '\\', ';', ',', '"', ':' -> {
+                    sb.append('\\')
+                    sb.append(ch)
+                }
+                else -> sb.append(ch)
+            }
+        }
+        return sb.toString()
+    }
+
+    /**
+     * Builds a standard offline Wi-Fi QR payload compatible with Android & iOS cameras.
+     * Example: WIFI:T:WPA;S:MyNet;P:secret;;
+     */
+    fun buildWifiQrPayload(
+        ssid: String,
+        passphrase: String?,
+        capabilities: String,
+        isHidden: Boolean = false
+    ): String {
+        val protocol = parseSecurityProtocol(capabilities)
+        val qrType = when {
+            protocol == "Open" -> "nopass"
+            protocol == "WEP" -> "WEP"
+            else -> "WPA"
+        }
+        val escapedSsid = escapeWifiQrField(ssid)
+        val sb = StringBuilder("WIFI:T:").append(qrType).append(";S:").append(escapedSsid).append(';')
+        if (qrType != "nopass" && !passphrase.isNullOrEmpty()) {
+            sb.append("P:").append(escapeWifiQrField(passphrase)).append(';')
+        }
+        if (isHidden) {
+            sb.append("H:true;")
+        }
+        sb.append(';')
+        return sb.toString()
+    }
+
     fun getCleanMac(mac: String): String =
         mac.replace(":", "").replace("-", "").trim().uppercase(Locale.US)
 
@@ -215,6 +260,38 @@ object SnortyLogic {
             else -> "Very Far (>30m)"
         }
         return roundedDist to quality
+    }
+
+    /**
+     * Realistic smartphone Wi-Fi scan range model (mixed indoor/residential path loss n=2.8).
+     * Clamped to typical phone discovery limits: 3m (same room) .. 40m (edge of scan).
+     * Accounts for faster wall attenuation on 5 GHz and 6 GHz compared to 2.4 GHz.
+     */
+    const val PHONE_MAX_SCAN_RANGE_METERS = 40.0
+
+    fun estimatePhoneRangeMeters(rssiDbm: Int, frequencyMHz: Int = 2437): Double {
+        val txAt1m = when {
+            frequencyMHz >= 5925 -> -44.0
+            frequencyMHz >= 5000 -> -42.0
+            else -> -38.0
+        }
+        val pathLossExponent = 2.8
+        val raw = 10.0.pow((txAt1m - rssiDbm) / (10.0 * pathLossExponent))
+        val clamped = raw.coerceIn(3.0, PHONE_MAX_SCAN_RANGE_METERS)
+        return (clamped * 10.0).roundToInt() / 10.0
+    }
+
+    /**
+     * Visual RF coverage bubble radius around a placed AP (meters) scaled by RSSI & band.
+     */
+    fun estimateApCoverageRadiusMeters(rssiDbm: Int, frequencyMHz: Int = 2437): Double {
+        val bandFactor = when {
+            frequencyMHz >= 5925 -> 0.72
+            frequencyMHz >= 5000 -> 0.85
+            else -> 1.0
+        }
+        val strengthNorm = ((rssiDbm + 95).coerceIn(8, 60)) / 60.0
+        return ((7.0 + strengthNorm * 13.0) * bandFactor).coerceIn(6.0, 20.0)
     }
 
     fun formatCoordinates(lat: Double, lng: Double): String {

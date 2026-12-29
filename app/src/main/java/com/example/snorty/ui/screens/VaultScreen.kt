@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Upload
@@ -69,15 +70,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.snorty.data.ImportBundleOutcome
 import com.example.snorty.logic.SnortyLogic
 import com.example.snorty.model.AuthUserSummary
 import com.example.snorty.model.ConnectionStatus
+import com.example.snorty.model.KnownSmellRule
 import com.example.snorty.model.VaultFilter
 import com.example.snorty.model.WifiNetwork
 import com.example.snorty.ui.animation.bounceClick
 import com.example.snorty.ui.components.ClipboardHelper
 import com.example.snorty.ui.components.DualMacCopyChips
+import com.example.snorty.ui.components.SignalBars
+import com.example.snorty.ui.components.WifiQrDialog
 import com.example.snorty.ui.theme.LiquidGlassPanel
 import com.example.snorty.ui.theme.LocalSnortyThemeState
 import com.example.snorty.ui.theme.MonoTelemetryStyle
@@ -90,6 +96,7 @@ import com.example.snorty.ui.theme.SemanticViolet
 @Composable
 fun VaultScreen(
     networks: List<WifiNetwork>,
+    rules: List<KnownSmellRule>,
     importOutcome: ImportBundleOutcome?,
     authUser: AuthUserSummary?,
     authLoading: Boolean,
@@ -115,20 +122,32 @@ fun VaultScreen(
     var activeFilter by remember { mutableStateOf(VaultFilter.ALL) }
     var search by remember { mutableStateOf("") }
     var showAliasDialog by remember { mutableStateOf(false) }
+    var selectedNetwork by remember { mutableStateOf<WifiNetwork?>(null) }
+    var qrTarget by remember { mutableStateOf<WifiNetwork?>(null) }
     val revealedMap = remember { mutableStateMapOf<String, Boolean>() }
 
-    val stats = remember(networks) {
-        val saved = networks.count { it.isSavedProfile }
-        val staged = networks.count { it.connectionStatus == ConnectionStatus.STAGED_OFFLINE }
-        Triple(networks.size, saved, staged)
+    // Vault keeps ONLY saved profiles, networks connected via Snorty, or pre-staged entries
+    val vaultNetworks = remember(networks) {
+        networks.filter { net ->
+            net.isSavedProfile ||
+                net.connectionStatus == ConnectionStatus.CONNECTED ||
+                net.connectionStatus == ConnectionStatus.STAGED_OFFLINE ||
+                !net.savedPassphrase.isNullOrBlank()
+        }
     }
 
-    val filtered = remember(networks, activeFilter, search) {
+    val stats = remember(vaultNetworks) {
+        val connected = vaultNetworks.count { it.connectionStatus == ConnectionStatus.CONNECTED }
+        val staged = vaultNetworks.count { it.connectionStatus == ConnectionStatus.STAGED_OFFLINE }
+        Triple(vaultNetworks.size, connected, staged)
+    }
+
+    val filtered = remember(vaultNetworks, activeFilter, search) {
         val q = search.trim().lowercase()
-        networks.filter { net ->
+        vaultNetworks.filter { net ->
             val matchesTab = when (activeFilter) {
                 VaultFilter.ALL -> true
-                VaultFilter.SAVED -> net.isSavedProfile
+                VaultFilter.SAVED -> !net.savedPassphrase.isNullOrBlank()
                 VaultFilter.OUT_OF_RANGE -> !net.inRange
                 VaultFilter.STAGED -> net.connectionStatus == ConnectionStatus.STAGED_OFFLINE
             }
@@ -139,7 +158,8 @@ fun VaultScreen(
                 net.vendor.lowercase().contains(q) ||
                 net.notes.lowercase().contains(q)
         }.sortedWith(
-            compareByDescending<WifiNetwork> { it.isSavedProfile }
+            compareByDescending<WifiNetwork> { it.connectionStatus == ConnectionStatus.CONNECTED }
+                .thenByDescending { it.isSavedProfile }
                 .thenByDescending { it.timestamp }
         )
     }
@@ -156,9 +176,9 @@ fun VaultScreen(
                 Text("Network Vault & Backups", style = MaterialTheme.typography.headlineMedium, color = state.textPrimary)
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("${stats.first} stored APs", style = MonoTelemetryStyle.copy(fontSize = 12.sp), color = state.textPrimary)
+                    Text("${stats.first} saved", style = MonoTelemetryStyle.copy(fontSize = 12.sp), color = state.textPrimary)
                     Text("·", color = state.textSecondary)
-                    Text("${stats.second} saved", style = MonoTelemetryStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold), color = state.accent.text)
+                    Text("${stats.second} connected", style = MonoTelemetryStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold), color = state.accent.text)
                     Text("·", color = state.textSecondary)
                     Text("${stats.third} pre-staged", style = MonoTelemetryStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold), color = SemanticViolet)
                 }
@@ -428,7 +448,7 @@ fun VaultScreen(
         // Section Label
         item(key = "vault_list_header") {
             Text(
-                text = "Stored Profiles & Sightings (${filtered.size})",
+                text = "Saved Networks (${filtered.size}) · Tap any card for menu & QR",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = state.textSecondary,
@@ -453,10 +473,10 @@ fun VaultScreen(
                     ) {
                         Icon(Icons.Rounded.Bookmark, contentDescription = null, tint = state.textSecondary, modifier = Modifier.size(28.dp))
                         Spacer(modifier = Modifier.height(8.dp))
-                        Text("No networks match this filter", style = MaterialTheme.typography.titleSmall, color = state.textPrimary)
+                        Text("No saved networks yet", style = MaterialTheme.typography.titleSmall, color = state.textPrimary)
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            "Save any AP from Scanner or Wardrive Map, or import a .snorty bundle.",
+                            "Connect to a Snorty Smell Wi-Fi, save credentials from Scanner or Satellite Map, or import a .snorty bundle.",
                             style = MaterialTheme.typography.bodySmall,
                             color = state.textSecondary
                         )
@@ -475,8 +495,10 @@ fun VaultScreen(
                 Surface(
                     shape = RoundedCornerShape(state.controlRadius.coerceAtLeast(12.dp)),
                     color = state.glassFillColor,
-                    border = BorderStroke(1.dp, state.glassBorderColor),
-                    modifier = Modifier.fillMaxWidth()
+                    border = BorderStroke(1.dp, if (isConnected) state.accent.border else state.glassBorderColor),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { selectedNetwork = net }
                 ) {
                     Column(
                         modifier = Modifier
@@ -675,6 +697,25 @@ fun VaultScreen(
                             }
 
                             Surface(
+                                onClick = { qrTarget = net },
+                                shape = RoundedCornerShape(10.dp),
+                                color = state.glassSubtleFillColor,
+                                border = BorderStroke(1.dp, state.glassBorderColor),
+                                modifier = Modifier
+                                    .height(34.dp)
+                                    .bounceClick()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Rounded.QrCode2, contentDescription = null, tint = state.accent.text, modifier = Modifier.size(14.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("QR", style = MaterialTheme.typography.labelMedium, color = state.textPrimary, maxLines = 1)
+                                }
+                            }
+
+                            Surface(
                                 onClick = { onLocateOnMap(net.bssid) },
                                 shape = RoundedCornerShape(10.dp),
                                 color = state.glassSubtleFillColor,
@@ -706,6 +747,44 @@ fun VaultScreen(
         }
     }
 
+    selectedNetwork?.let { net ->
+        val matchedRule = SnortyLogic.matchNetworkToRule(net, rules)
+        VaultNetworkActionDialog(
+            network = net,
+            matchedRule = matchedRule,
+            onDismiss = { selectedNetwork = null },
+            onConnectOrStage = {
+                selectedNetwork = null
+                onConnectOrStage(net)
+            },
+            onShowQr = {
+                selectedNetwork = null
+                qrTarget = net
+            },
+            onEditCredentials = {
+                selectedNetwork = null
+                onEditCredentials(net)
+            },
+            onLocateOnMap = {
+                selectedNetwork = null
+                onLocateOnMap(net.bssid)
+            },
+            onDelete = {
+                selectedNetwork = null
+                onDeleteNetwork(net)
+            }
+        )
+    }
+
+    qrTarget?.let { net ->
+        WifiQrDialog(
+            network = net,
+            matchedRule = SnortyLogic.matchNetworkToRule(net, rules),
+            onEditCredentials = onEditCredentials,
+            onDismiss = { qrTarget = null }
+        )
+    }
+
     if (showAliasDialog) {
         var draftAlias by remember(operatorAlias) { mutableStateOf(operatorAlias) }
         AlertDialog(
@@ -733,5 +812,165 @@ fun VaultScreen(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun VaultNetworkActionDialog(
+    network: WifiNetwork,
+    matchedRule: KnownSmellRule?,
+    onDismiss: () -> Unit,
+    onConnectOrStage: () -> Unit,
+    onShowQr: () -> Unit,
+    onEditCredentials: () -> Unit,
+    onLocateOnMap: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val state = LocalSnortyThemeState.current
+    val isConnected = network.connectionStatus == ConnectionStatus.CONNECTED
+    val isStaged = network.connectionStatus == ConnectionStatus.STAGED_OFFLINE
+    val protocol = SnortyLogic.parseSecurityProtocol(network.capabilities)
+    val band = SnortyLogic.getFrequencyBand(network.frequency)
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = if (state.isDark) Color(0xF8111824) else Color(0xFCFFFFFF),
+            border = BorderStroke(1.2.dp, if (matchedRule != null) state.accent.border else state.glassBorderColor),
+            tonalElevation = 8.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 22.dp)
+        ) {
+            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = network.ssid.ifBlank { "<Hidden SSID>" },
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = state.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "$band · $protocol · ${network.level} dBm",
+                                style = MonoTelemetryStyle.copy(fontSize = 11.sp),
+                                color = state.textSecondary
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            SignalBars(levelDbm = network.level, highlightAccent = matchedRule != null)
+                        }
+                    }
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = state.textSecondary, modifier = Modifier.size(18.dp))
+                    }
+                }
+
+                HorizontalDivider(color = state.dividerColor)
+
+                Button(
+                    onClick = onConnectOrStage,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (!network.inRange) SemanticViolet else state.accent.solid,
+                        contentColor = if (!network.inRange) Color.White else state.accent.onSolid
+                    ),
+                    contentPadding = PaddingValues(vertical = 11.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bounceClick()
+                ) {
+                    Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = when {
+                            isConnected -> "Connected"
+                            network.inRange -> "Connect"
+                            isStaged -> "Unstage Offline"
+                            else -> "Pre-Stage Offline"
+                        },
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+
+                Surface(
+                    onClick = onShowQr,
+                    shape = RoundedCornerShape(12.dp),
+                    color = state.accent.soft,
+                    border = BorderStroke(1.dp, state.accent.border),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bounceClick()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.QrCode2, contentDescription = null, tint = state.accent.text, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text("Show QR Code", style = MaterialTheme.typography.labelLarge, color = state.textPrimary)
+                    }
+                }
+
+                Surface(
+                    onClick = onEditCredentials,
+                    shape = RoundedCornerShape(12.dp),
+                    color = state.glassSubtleFillColor,
+                    border = BorderStroke(1.dp, state.glassBorderColor),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.Key, contentDescription = null, tint = state.textPrimary, modifier = Modifier.size(17.dp))
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text("Edit Credentials", style = MaterialTheme.typography.labelLarge, color = state.textPrimary)
+                    }
+                }
+
+                Surface(
+                    onClick = onLocateOnMap,
+                    shape = RoundedCornerShape(12.dp),
+                    color = state.glassSubtleFillColor,
+                    border = BorderStroke(1.dp, state.glassBorderColor),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.Map, contentDescription = null, tint = state.textPrimary, modifier = Modifier.size(17.dp))
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text("Show on Satellite Map", style = MaterialTheme.typography.labelLarge, color = state.textPrimary)
+                    }
+                }
+
+                Surface(
+                    onClick = onDelete,
+                    shape = RoundedCornerShape(12.dp),
+                    color = SemanticRose.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, SemanticRose.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.Delete, contentDescription = null, tint = SemanticRose, modifier = Modifier.size(17.dp))
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text("Delete from Vault", style = MaterialTheme.typography.labelLarge, color = SemanticRose)
+                    }
+                }
+            }
+        }
     }
 }

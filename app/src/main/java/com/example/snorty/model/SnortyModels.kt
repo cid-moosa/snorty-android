@@ -82,8 +82,8 @@ enum class BandFilter(val label: String) {
 }
 
 enum class VaultFilter(val label: String) {
-    ALL("All Stored"),
-    SAVED("Saved Credentials"),
+    ALL("All Saved"),
+    SAVED("With Key"),
     OUT_OF_RANGE("Out of Range"),
     STAGED("Pre-Staged")
 }

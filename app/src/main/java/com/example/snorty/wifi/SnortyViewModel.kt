@@ -366,8 +366,20 @@ class SnortyViewModel(application: Application) : AndroidViewModel(application) 
             launchSystemSheet = true
         )
         if (outcome.ok) {
+            val savedNetwork = network.copy(
+                savedPassphrase = passphrase.ifBlank { network.savedPassphrase },
+                isSavedProfile = true,
+                connectionStatus = ConnectionStatus.CONNECTED,
+                timestamp = System.currentTimeMillis()
+            )
             viewModelScope.launch {
-                repository.markConnected(network.bssid)
+                val saveResult = repository.saveNetworkProfile(savedNetwork)
+                if (saveResult.isSuccess) {
+                    repository.markConnected(savedNetwork.bssid)
+                    if (firebaseSyncManager.isFirebaseConfigured() && _uiState.value.authUser != null) {
+                        firebaseSyncManager.pushNetwork(savedNetwork)
+                    }
+                }
             }
         }
         _uiState.value = _uiState.value.copy(statusBanner = outcome.message)
@@ -394,8 +406,19 @@ class SnortyViewModel(application: Application) : AndroidViewModel(application) 
                 launchSystemSheet = true
             )
             if (outcome.ok) {
+                val savedNetwork = network.copy(
+                    isSavedProfile = true,
+                    connectionStatus = ConnectionStatus.CONNECTED,
+                    timestamp = System.currentTimeMillis()
+                )
                 viewModelScope.launch {
-                    repository.markConnected(network.bssid)
+                    val saveResult = repository.saveNetworkProfile(savedNetwork)
+                    if (saveResult.isSuccess) {
+                        repository.markConnected(savedNetwork.bssid)
+                        if (firebaseSyncManager.isFirebaseConfigured() && _uiState.value.authUser != null) {
+                            firebaseSyncManager.pushNetwork(savedNetwork)
+                        }
+                    }
                 }
             }
             _uiState.value = _uiState.value.copy(statusBanner = outcome.message)

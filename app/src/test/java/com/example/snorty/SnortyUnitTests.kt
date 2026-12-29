@@ -313,4 +313,37 @@ class SnortyUnitTests {
         }
         assertTrue("Expected KeystoreCipher.encrypt to fail closed without AndroidKeyStore", threw)
     }
+
+    @Test
+    fun buildWifiQrPayload_escapesSpecialCharsAndFormatsSecurityTypes() {
+        assertEquals(
+            "WIFI:T:WPA;S:My\\;Net\\:1;P:p\\,a\\\\s\\\"s;;",
+            SnortyLogic.buildWifiQrPayload("My;Net:1", "p,a\\s\"s", "[WPA2-PSK-CCMP][ESS]")
+        )
+        assertEquals(
+            "WIFI:T:nopass;S:CafeFree;;",
+            SnortyLogic.buildWifiQrPayload("CafeFree", null, "[ESS]")
+        )
+        assertEquals(
+            "WIFI:T:WEP;S:Legacy;P:abc123;;",
+            SnortyLogic.buildWifiQrPayload("Legacy", "abc123", "[WEP][ESS]")
+        )
+        assertEquals(
+            "WIFI:T:WPA;S:;P:hiddenkey;H:true;;",
+            SnortyLogic.buildWifiQrPayload("", "hiddenkey", "[WPA3-SAE]", isHidden = true)
+        )
+    }
+
+    @Test
+    fun estimatePhoneRangeMeters_scalesWithRssiAndBandWithinPhoneLimits() {
+        val strong24 = SnortyLogic.estimatePhoneRangeMeters(-42, 2437)
+        val medium24 = SnortyLogic.estimatePhoneRangeMeters(-65, 2437)
+        val weak24 = SnortyLogic.estimatePhoneRangeMeters(-92, 2437)
+        val medium5 = SnortyLogic.estimatePhoneRangeMeters(-65, 5180)
+
+        assertTrue("Expected strong AP close to phone", strong24 <= 5.0 && strong24 >= 3.0)
+        assertTrue("Expected medium AP farther than strong", medium24 > strong24)
+        assertTrue("Expected weak AP clamped at 40m max phone horizon", weak24 == SnortyLogic.PHONE_MAX_SCAN_RANGE_METERS)
+        assertTrue("Expected 5 GHz closer than 2.4 GHz at equal RSSI", medium5 < medium24)
+    }
 }
