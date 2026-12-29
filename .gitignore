@@ -15,4 +15,5 @@
 .kotlin
 __pycache__/
 *.pyc
+app/google-services.json
 local.properties

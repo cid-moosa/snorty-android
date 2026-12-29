@@ -357,12 +357,12 @@ fun SettingsScreen(
                         }
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
-                            Text("Profile & Optional Google Sign-In", style = MaterialTheme.typography.titleSmall, color = state.textPrimary)
+                            Text("Google Cloud Vault Sync", style = MaterialTheme.typography.titleSmall, color = state.textPrimary)
                             Text(
                                 text = when {
-                                    authUser != null -> authUser.email ?: authUser.displayName ?: "Signed in with Google"
-                                    prefs.operatorAlias.isNotBlank() -> "Local profile: ${prefs.operatorAlias}"
-                                    else -> "Optional OAuth (no cloud sync; use .snorty backups)"
+                                    authUser != null -> authUser.email ?: authUser.displayName ?: "Signed in — Firebase Firestore sync active"
+                                    prefs.operatorAlias.isNotBlank() -> "Local profile: ${prefs.operatorAlias} (sign in to sync across devices)"
+                                    else -> "Sync saved Wi-Fi networks & rules across devices via Firebase"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = state.textSecondary,

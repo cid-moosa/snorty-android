@@ -1,0 +1,13 @@
+{
+  "firestore": {
+    "rules": "firestore.rules"
+  },
+  "auth": {
+    "providers": {
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "Snorty",
+        "supportEmail": "arun.p.s2022@gmail.com"
+      }
+    }
+  }
+}

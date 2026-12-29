@@ -54,6 +54,8 @@ data class SnortyUiState(
     val isAddRuleModalOpen: Boolean = false,
     val authUser: AuthUserSummary? = null,
     val authLoading: Boolean = false,
+    val isSyncingCloud: Boolean = false,
+    val lastCloudSyncMessage: String? = null,
     val isBootReady: Boolean = false
 )
 
@@ -66,6 +68,7 @@ class SnortyViewModel(application: Application) : AndroidViewModel(application) 
     val locationTracker = LocationTracker(appContext)
     val connectionManager = WifiConnectionManager(appContext)
     val accountSyncManager = AccountSyncManager(appContext)
+    val firebaseSyncManager = FirebaseSyncManager(appContext)
 
     val preferences: StateFlow<SnortyPreferences> = preferencesRepo.preferencesFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, SnortyPreferences())
@@ -422,6 +425,9 @@ class SnortyViewModel(application: Application) : AndroidViewModel(application) 
                 )
                 return@launch
             }
+            if (firebaseSyncManager.isFirebaseConfigured() && _uiState.value.authUser != null) {
+                firebaseSyncManager.pushNetwork(updated)
+            }
             if (nextStatus == ConnectionStatus.STAGED_OFFLINE) {
                 val res = connectionManager.stageOfflineProfile(updated)
                 _uiState.value = _uiState.value.copy(statusBanner = res.message)
@@ -441,6 +447,9 @@ class SnortyViewModel(application: Application) : AndroidViewModel(application) 
                 )
                 return@launch
             }
+            if (firebaseSyncManager.isFirebaseConfigured() && _uiState.value.authUser != null) {
+                firebaseSyncManager.pushNetwork(updated)
+            }
             if (updated.connectionStatus == ConnectionStatus.STAGED_OFFLINE ||
                 (updated.autoConnect && !updated.savedPassphrase.isNullOrBlank())
             ) {
@@ -456,18 +465,27 @@ class SnortyViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             connectionManager.removeOfflineSuggestion(network)
             repository.deleteNetwork(network.bssid)
+            if (firebaseSyncManager.isFirebaseConfigured() && _uiState.value.authUser != null) {
+                firebaseSyncManager.deleteNetwork(network.bssid)
+            }
         }
     }
 
     fun addRule(rule: KnownSmellRule) {
         viewModelScope.launch {
             repository.addRule(rule)
+            if (firebaseSyncManager.isFirebaseConfigured() && _uiState.value.authUser != null) {
+                firebaseSyncManager.pushRule(rule)
+            }
         }
     }
 
     fun deleteRule(ruleId: String) {
         viewModelScope.launch {
             repository.deleteRule(ruleId)
+            if (firebaseSyncManager.isFirebaseConfigured() && _uiState.value.authUser != null) {
+                firebaseSyncManager.deleteRule(ruleId)
+            }
         }
     }
 
@@ -511,18 +529,85 @@ class SnortyViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun handleGoogleSignInResult(data: Intent?) {
-        val result = accountSyncManager.handleSignInResult(data)
-        result.onSuccess { user ->
+        viewModelScope.launch {
+            val result = accountSyncManager.handleSignInResult(data)
+            result.onSuccess { user ->
+                _uiState.value = _uiState.value.copy(
+                    authUser = user,
+                    authLoading = false,
+                    statusBanner = "Signed in as ${user.email ?: user.displayName}"
+                )
+                if (firebaseSyncManager.isFirebaseConfigured()) {
+                    syncCloudVault()
+                }
+            }.onFailure { err ->
+                _uiState.value = _uiState.value.copy(
+                    authLoading = false,
+                    statusBanner = err.message ?: "Google Sign-In unavailable for this build."
+                )
+            }
+        }
+    }
+
+    /**
+     * Pulls saved Wi-Fi profiles and rules from Firestore, merges them into Room,
+     * and pushes local saved profiles & rules back so all devices stay in sync.
+     */
+    fun syncCloudVault() {
+        if (!firebaseSyncManager.isFirebaseConfigured()) {
             _uiState.value = _uiState.value.copy(
-                authUser = user,
-                authLoading = false,
-                statusBanner = "Signed in as ${user.email ?: user.displayName}"
+                statusBanner = "Cloud sync isn't configured in this build (missing google-services.json). Use .snorty export/import."
             )
-        }.onFailure { err ->
-            _uiState.value = _uiState.value.copy(
-                authLoading = false,
-                statusBanner = err.message ?: "Google Sign-In unavailable for this build."
-            )
+            return
+        }
+        val user = _uiState.value.authUser ?: return
+        if (_uiState.value.isSyncingCloud) return
+
+        _uiState.value = _uiState.value.copy(isSyncingCloud = true)
+        viewModelScope.launch {
+            firebaseSyncManager.upsertUserProfile(user.displayName, preferences.value.operatorAlias)
+            val pullRes = firebaseSyncManager.pullSnapshot()
+            if (pullRes.isFailure) {
+                val errMsg = pullRes.exceptionOrNull()?.message ?: "Cloud read failed"
+                _uiState.value = _uiState.value.copy(
+                    isSyncingCloud = false,
+                    lastCloudSyncMessage = "Sync failed: $errMsg",
+                    statusBanner = "Cloud sync failed: $errMsg"
+                )
+                return@launch
+            }
+
+            val snapshot = pullRes.getOrThrow()
+            val mergeRes = repository.mergeCloudSnapshot(snapshot.networks, snapshot.rules)
+            if (mergeRes.isFailure) {
+                val errMsg = mergeRes.exceptionOrNull()?.message ?: "Encryption failed"
+                _uiState.value = _uiState.value.copy(
+                    isSyncingCloud = false,
+                    statusBanner = "Cloud merge aborted: $errMsg"
+                )
+                return@launch
+            }
+
+            val (addedNets, addedRules) = mergeRes.getOrThrow()
+            val allLocalSaved = repository.getAllNetworksOnce().filter { it.isSavedProfile }
+            val allLocalRules = repository.getAllRulesOnce()
+            val pushRes = firebaseSyncManager.pushAll(allLocalSaved, allLocalRules)
+
+            if (pushRes.isSuccess) {
+                val summary = "Synced: +$addedNets networks, +$addedRules rules pulled; ${pushRes.getOrThrow()} saved profiles pushed."
+                _uiState.value = _uiState.value.copy(
+                    isSyncingCloud = false,
+                    lastCloudSyncMessage = summary,
+                    statusBanner = summary
+                )
+            } else {
+                val errMsg = pushRes.exceptionOrNull()?.message ?: "Upload failed"
+                _uiState.value = _uiState.value.copy(
+                    isSyncingCloud = false,
+                    lastCloudSyncMessage = "Pulled +$addedNets, push failed: $errMsg",
+                    statusBanner = "Cloud push failed: $errMsg"
+                )
+            }
         }
     }
 

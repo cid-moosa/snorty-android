@@ -1,0 +1,179 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — Snorty Cloud Vault Sync
+// ===============================================================
+//
+// Collection: users/{userId}
+//   - uid: string (required, immutable, == request.auth.uid)
+//   - displayName: string (optional, 0..80 chars)
+//   - operatorAlias: string (optional, 0..40 chars)
+//   - updatedAt: timestamp (required, == request.time)
+//
+// Subcollection: users/{userId}/networks/{bssidKey}
+//   - uid: string (required, immutable, == request.auth.uid)
+//   - ssid: string (required, 0..128 chars)
+//   - bssid: string (required, 11..32 chars)
+//   - capabilities: string (required, 0..256 chars)
+//   - level: int (required, -130..0)
+//   - frequency: int (required, 2000..7200)
+//   - channelWidth: int (required, 20..320)
+//   - vendor: string (required, 0..120 chars)
+//   - timestamp: int (required, >= 0)
+//   - lat: number (required, -90..90)
+//   - lng: number (required, -180..180)
+//   - savedPassphrase: string or null (optional, 0..256 chars)
+//   - isSavedProfile: bool (required)
+//   - autoConnect: bool (required)
+//   - connectionStatus: string (required, 'discovered' | 'staged_offline' | 'connected')
+//   - notes: string (required, 0..500 chars)
+//   - updatedAt: timestamp (required, == request.time)
+//
+// Subcollection: users/{userId}/rules/{ruleKey}
+//   - uid: string (required, immutable, == request.auth.uid)
+//   - id: string (required, 1..80 chars)
+//   - matchType: string (required, 'EXACT' | 'STARTS_WITH')
+//   - ssidModifier: string (required, 1..80 chars)
+//   - passwordAction: string (required, 'STATIC' | 'MAC_SSID_HYBRID' | 'SEQUENCE_123')
+//   - staticPassword: string (required, 0..128 chars)
+//   - updatedAt: timestamp (required, == request.time)
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Helper Functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function uidUnchanged() {
+      return ('uid' in request.resource.data) &&
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return ('uid' in request.resource.data) &&
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    function validStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function validOptStr(data, field, maxLen) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    // Domain Validators (enforced on BOTH create and update)
+    function isValidUser(data) {
+      return hasOnlyAllowedFields(['uid', 'displayName', 'operatorAlias', 'updatedAt']) &&
+        hasRequiredFields(['uid', 'updatedAt']) &&
+        validStr(data.uid, 1, 128) &&
+        validOptStr(data, 'displayName', 80) &&
+        validOptStr(data, 'operatorAlias', 40) &&
+        data.updatedAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidNetwork(data) {
+      return hasOnlyAllowedFields([
+          'uid', 'ssid', 'bssid', 'capabilities', 'level', 'frequency',
+          'channelWidth', 'vendor', 'timestamp', 'lat', 'lng',
+          'savedPassphrase', 'isSavedProfile', 'autoConnect',
+          'connectionStatus', 'notes', 'updatedAt'
+        ]) &&
+        hasRequiredFields([
+          'uid', 'ssid', 'bssid', 'capabilities', 'level', 'frequency',
+          'channelWidth', 'vendor', 'timestamp', 'lat', 'lng',
+          'isSavedProfile', 'autoConnect', 'connectionStatus', 'notes', 'updatedAt'
+        ]) &&
+        validStr(data.uid, 1, 128) &&
+        validStr(data.ssid, 0, 128) &&
+        validStr(data.bssid, 11, 32) &&
+        validStr(data.capabilities, 0, 256) &&
+        data.level is int && data.level >= -130 && data.level <= 0 &&
+        data.frequency is int && data.frequency >= 2000 && data.frequency <= 7200 &&
+        data.channelWidth is int && data.channelWidth >= 20 && data.channelWidth <= 320 &&
+        validStr(data.vendor, 0, 120) &&
+        data.timestamp is int && data.timestamp >= 0 &&
+        data.lat is number && data.lat >= -90 && data.lat <= 90 &&
+        data.lng is number && data.lng >= -180 && data.lng <= 180 &&
+        validOptStr(data, 'savedPassphrase', 256) &&
+        data.isSavedProfile is bool &&
+        data.autoConnect is bool &&
+        data.connectionStatus in ['discovered', 'staged_offline', 'connected'] &&
+        validStr(data.notes, 0, 500) &&
+        data.updatedAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidRule(data) {
+      return hasOnlyAllowedFields([
+          'uid', 'id', 'matchType', 'ssidModifier',
+          'passwordAction', 'staticPassword', 'updatedAt'
+        ]) &&
+        hasRequiredFields([
+          'uid', 'id', 'matchType', 'ssidModifier',
+          'passwordAction', 'staticPassword', 'updatedAt'
+        ]) &&
+        validStr(data.uid, 1, 128) &&
+        validStr(data.id, 1, 80) &&
+        data.matchType in ['EXACT', 'STARTS_WITH'] &&
+        validStr(data.ssidModifier, 1, 80) &&
+        data.passwordAction in ['STATIC', 'MAC_SSID_HYBRID', 'SEQUENCE_123'] &&
+        validStr(data.staticPassword, 0, 128) &&
+        data.updatedAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
+    // Owner-only user profile document
+    match /users/{userId} {
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId) && uidUnchanged() && isValidUser(request.resource.data);
+      allow update: if isOwner(userId) && uidNotModified() && isValidUser(request.resource.data);
+      allow delete: if isOwner(userId);
+
+      // Owner-only synced Wi-Fi networks
+      match /networks/{bssidKey} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          bssidKey.size() >= 6 && bssidKey.size() <= 32 &&
+          uidUnchanged() && isValidNetwork(request.resource.data);
+        allow update: if isOwner(userId) &&
+          uidNotModified() && isValidNetwork(request.resource.data);
+        allow delete: if isOwner(userId);
+      }
+
+      // Owner-only synced Known Smell rules
+      match /rules/{ruleKey} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          ruleKey.size() >= 1 && ruleKey.size() <= 80 &&
+          uidUnchanged() && isValidRule(request.resource.data);
+        allow update: if isOwner(userId) &&
+          uidNotModified() && isValidRule(request.resource.data);
+        allow delete: if isOwner(userId);
+      }
+    }
+
+    // Default deny everything else
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

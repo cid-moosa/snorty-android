@@ -210,6 +210,59 @@ class SnortyRepository(private val context: Context) {
         return SnortyBundleCodec.serializeSnortyBundle(networks, rules)
     }
 
+    /**
+     * Merges cloud-synced networks and rules into Room, encrypting pulled passphrases
+     * via AndroidKeyStore (fail-closed) and preserving existing local notes when incoming is blank.
+     */
+    suspend fun mergeCloudSnapshot(
+        incomingNetworks: List<WifiNetwork>,
+        incomingRules: List<KnownSmellRule>
+    ): Result<Pair<Int, Int>> {
+        val existingNets = getAllNetworksOnce()
+        val netMerge = SnortyBundleCodec.mergeImportedNetworks(existingNets, incomingNetworks)
+        val existingRules = getAllRulesOnce()
+        val ruleMerge = SnortyBundleCodec.mergeImportedRules(existingRules, incomingRules)
+
+        val rulesForMatch = ruleMerge.merged
+        val entities = try {
+            netMerge.merged.map { net ->
+                val bssid = net.bssid.trim().uppercase(Locale.US)
+                val existing = networkDao.getByBssid(bssid)
+                val matched = SnortyLogic.matchNetworkToRule(net.ssid, rulesForMatch)
+                ScannedNetworkEntity(
+                    id = existing?.id ?: net.dbId ?: 0L,
+                    ssid = net.ssid,
+                    bssid = bssid,
+                    capabilities = net.capabilities,
+                    level = net.level,
+                    frequency = net.frequency,
+                    channelWidth = net.channelWidth,
+                    vendor = net.vendor,
+                    lat = net.lat,
+                    lng = net.lng,
+                    matchedRuleName = matched?.ssidModifier,
+                    savedPassphrase = KeystoreCipher.encrypt(net.savedPassphrase),
+                    isSavedProfile = net.isSavedProfile,
+                    autoConnect = net.autoConnect,
+                    inRange = net.inRange,
+                    connectionStatus = net.connectionStatus.toDbString(),
+                    notes = net.notes,
+                    lastSeenAt = net.timestamp
+                )
+            }
+        } catch (e: IllegalStateException) {
+            return Result.failure(e)
+        }
+
+        if (entities.isNotEmpty()) {
+            networkDao.upsertAll(entities)
+        }
+        if (ruleMerge.merged.isNotEmpty()) {
+            ruleDao.replaceAll(ruleMerge.merged.map { it.toEntity() })
+        }
+        return Result.success(netMerge.addedCount to ruleMerge.addedCount)
+    }
+
     suspend fun importSnortyBundleJson(rawText: String): ImportBundleOutcome {
         return when (val parsed = SnortyBundleCodec.parseSnortyBundle(rawText)) {
             is ParseBundleResult.Error -> ImportBundleOutcome(ok = false, message = parsed.error)

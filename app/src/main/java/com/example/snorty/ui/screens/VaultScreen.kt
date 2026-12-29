@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -92,8 +93,11 @@ fun VaultScreen(
     importOutcome: ImportBundleOutcome?,
     authUser: AuthUserSummary?,
     authLoading: Boolean,
+    isSyncingCloud: Boolean,
+    lastCloudSyncMessage: String?,
     operatorAlias: String,
     onSetOperatorAlias: (String) -> Unit,
+    onSyncCloud: () -> Unit,
     onSignIn: () -> Unit,
     onSignOut: () -> Unit,
     onImportBundle: () -> Unit,
@@ -264,12 +268,13 @@ fun VaultScreen(
                         }
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
-                            Text("Profile & Optional Google Sign-In", style = MaterialTheme.typography.titleSmall, color = state.textPrimary)
+                            Text("Google Cloud Vault Sync", style = MaterialTheme.typography.titleSmall, color = state.textPrimary)
                             Text(
                                 text = when {
-                                    authUser != null -> authUser.email ?: authUser.displayName ?: "Signed in with Google"
-                                    operatorAlias.isNotBlank() -> "Local profile: $operatorAlias"
-                                    else -> "Vault stays local on-device. Use .snorty files for backups."
+                                    authUser != null && !lastCloudSyncMessage.isNullOrBlank() -> lastCloudSyncMessage
+                                    authUser != null -> authUser.email ?: authUser.displayName ?: "Signed in — ready to sync"
+                                    operatorAlias.isNotBlank() -> "Local profile: $operatorAlias (sign in to sync across devices)"
+                                    else -> "Sign in with Google to sync saved Wi-Fi networks & rules across phones."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = state.textSecondary,
@@ -285,8 +290,23 @@ fun VaultScreen(
                     }
                 }
                 Spacer(modifier = Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     if (authUser != null) {
+                        Button(
+                            onClick = onSyncCloud,
+                            enabled = !isSyncingCloud,
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = state.accent.solid, contentColor = state.accent.onSolid),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                            modifier = Modifier.bounceClick()
+                        ) {
+                            Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(if (isSyncingCloud) "Syncing..." else "Sync Now", style = MaterialTheme.typography.labelMedium)
+                        }
                         Surface(
                             onClick = onSignOut,
                             shape = RoundedCornerShape(10.dp),
@@ -297,7 +317,7 @@ fun VaultScreen(
                             Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, tint = state.textPrimary, modifier = Modifier.size(14.dp))
                                 Spacer(modifier = Modifier.width(5.dp))
-                                Text("Sign Out Google", style = MaterialTheme.typography.labelMedium, color = state.textPrimary)
+                                Text("Sign Out", style = MaterialTheme.typography.labelMedium, color = state.textPrimary)
                             }
                         }
                     } else {

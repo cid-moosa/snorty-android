@@ -429,8 +429,11 @@ class MainActivity : ComponentActivity() {
                                         importOutcome = uiState.importOutcome,
                                         authUser = uiState.authUser,
                                         authLoading = uiState.authLoading,
+                                        isSyncingCloud = uiState.isSyncingCloud,
+                                        lastCloudSyncMessage = uiState.lastCloudSyncMessage,
                                         operatorAlias = preferences.operatorAlias,
                                         onSetOperatorAlias = { viewModel.setOperatorAlias(it) },
+                                        onSyncCloud = { viewModel.syncCloudVault() },
                                         onSignIn = ::launchGoogleSignIn,
                                         onSignOut = { viewModel.signOutGoogle() },
                                         onImportBundle = {
